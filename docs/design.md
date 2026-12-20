@@ -111,21 +111,37 @@ LAUNCH, which takes you to the next sector.
 
 ## What the machine can afford
 
-Measured, not guessed, on a 4MHz CPC in mode 0.  A frame of the sector:
+Measured on a 4MHz CPC in mode 0, over two fixed scenes: **quiet** is the
+opening of sector one before anything has come in, **busy** is three machines
+in view with one of them close.
 
-| | microseconds |
-| --- | --- |
-| the keys | 294 |
-| the player | 59 |
-| the machines, hunting and firing | 188 |
-| the shells, and the sound | 550 |
-| clearing what was drawn | 13960 |
-| the world | 39596 |
-| the panel | 13248 |
-| waiting for the flyback | 12552 |
-| **all of it** | **80616, so 12.4 frames a second** |
+| | quiet | busy |
+| --- | --- | --- |
+| the keys | 294 | 294 |
+| the player | 59 | 59 |
+| the machines, hunting and firing | 220 | 220 |
+| the shells and the sound | 550 | 550 |
+| clearing what was drawn | 13960 | 15778 |
+| the world | 37687 | 132723 |
+| the panel | 12508 | 12954 |
+| waiting for the flyback | 15012 | 16999 |
+| **all of it** | **80415, 12.4 a second** | **179702, 5.6** |
 
-Two decisions got it there, and neither was a clever instruction.
+The game itself -- three machines hunting, turning, firing, the shells flying
+and striking, the scoring, the sound -- costs about **one millisecond** in
+either scene, because every heading it needs is one read of `RSC` and every
+bearing is the sign of a single byte multiply.  The frame is drawing, and
+nothing else.
+
+That is what sets the shape of this design, and it sets it twice over.  The
+number of machines *on screen at once* is the only thing the hardware really
+cares about: three of them close in costs more than twice what an empty
+sector costs.  So the campaign varies **what** they are and **what they
+want** rather than simply piling on more of them -- and a sector that sends
+three Scouts to flank you is a harder sector than one that parks three
+Heavies in front of the gun, in the one way that matters to a Z80.
+
+Two decisions got the quiet frame from 9.7 frames a second to 12.4.
 
 The first is the **viewport**.  You are looking out of a tank, through a slit
 96 by 120 -- three fifths of the screen each way, a little over a third of
@@ -139,10 +155,5 @@ distance costs twenty microseconds; the rotation costs a thousand.  Most of a
 sector is out of sight most of the time, and the old code was paying full
 price to find that out.
 
-The game itself -- three machines turning, hunting, firing, the shells flying
-and striking, the scoring, the sound -- costs **under a millisecond**, because
-every heading it needs is one read of `RSC` and every bearing is the sign of a
-single byte multiply.  The frame is drawing, and nothing else.  That is what
-sets the shape of this design: the number of machines on screen at once is the
-only thing the hardware really cares about, so the campaign varies *what* they
-are and *what they want*, and never simply piles on more of them.
+Neither helps much when the machines are close, which is the work still to
+do.

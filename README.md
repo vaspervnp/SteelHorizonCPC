@@ -74,26 +74,37 @@ sign of a cross product of two bytes.
 
 ## What a frame costs
 
-Measured on a 4MHz CPC in mode 0, not estimated:
+Measured on a 4MHz CPC in mode 0, not estimated.  `tools/t_frame.py` times
+two fixed scenes so that two builds can be compared figure for figure: a
+**quiet** one, the opening frames of sector one before anything has come in,
+and a **busy** one, three machines parked in view with one of them close.
 
-| | microseconds |
-| --- | --- |
-| reading the keys | 294 |
-| the player | 59 |
-| the machines, hunting and firing | 188 |
-| the shells, and the sound | 550 |
-| clearing what was drawn | 13960 |
-| the world | 39596 |
-| the panel | 13248 |
-| waiting for the flyback | 12552 |
-| **a whole frame** | **80616, so 12.4 a second** |
+| | quiet | busy |
+| --- | --- | --- |
+| reading the keys | 294 | 294 |
+| the player | 59 | 59 |
+| the machines, hunting and firing | 220 | 220 |
+| the shells | 115 | 115 |
+| the sound | 435 | 435 |
+| clearing what was drawn | 13960 | 15778 |
+| the world | 37687 | **132723** |
+| the panel | 12508 | 12954 |
+| waiting for the flyback | 15012 | 16999 |
+| **a whole frame** | **80415, so 12.4 a second** | **179702, so 5.6** |
 
-The top of that table is the point.  All of the game -- machines hunting,
+Both of those are worth saying out loud, because the second is less than half
+the first and it arrives exactly when the player most wants the first.
+Drawing three solids close up is 95 milliseconds; nothing else in the table
+moves at all.
+
+What does not move is the point.  All of the game -- machines hunting,
 turning, firing, shells flying and striking, the scoring, the sound -- costs
-**under a millisecond**.  The frame is drawing, and nothing else.
+**about one millisecond** whether the sector is empty or full, because every
+heading it needs is a read of `RSC` and every bearing is the sign of one byte
+multiply.  The frame is drawing, and nothing else.
 
-Two decisions got it from 9.7 frames a second to 12.4, and neither was a
-clever instruction.
+Two decisions took the quiet frame from 9.7 frames a second to 12.4, and
+neither was a clever instruction.
 
 You are looking out of the tank through a **slit 96 by 120**, three fifths of
 the screen each way and a little over a third of its area.  Everything round
@@ -104,6 +115,10 @@ actually change.
 And objects are **culled by distance before they are rotated, not after**.  A
 box test costs twenty microseconds and the rotation costs a thousand, and
 most of a sector is out of sight most of the time.
+
+Neither of those helps the busy frame much, which is the honest reading of
+the table: what is left to win is in the drawing itself, and
+[plan.md](plan.md) says where.
 
 ## What is checked, and how
 

@@ -4,21 +4,36 @@ Where the game stands, and what is worth doing next.  Figures marked
 **measured** came off a headless 4MHz CPC; the rest are estimates and are
 marked as such.
 
-A frame today costs **80616 microseconds**, 12.4 a second, of which the game
-logic is under one millisecond and everything else is drawing.  So almost
-everything below that is about speed is about drawing fewer pixels or
-clearing less of the screen.
+A frame today costs **80415 microseconds** -- 12.4 a second -- when the
+sector is quiet, and **179702**, 5.6 a second, with three machines in view
+and one of them close.  The game logic is about one millisecond in either
+case; everything else is drawing.
+
+**The busy figure is the one that matters.**  It is less than half the quiet
+one, and it arrives exactly when the player most needs the frame rate: with
+machines closing on them.  Drawing three solids up close is 95 milliseconds
+of the 132 that `SCENE` costs there, and nothing else in the breakdown moves
+at all between the two scenes.  So the list below is ordered by what it does
+to the busy frame, not the quiet one.
 
 ---
 
 ## Speed
 
-The frame does about 68ms of work and then waits for the flyback, which is
-why the figure is 80ms and not 68.  **Getting under 60ms would jump straight
-to 16.7 frames a second** -- three PAL frames instead of four -- and the
-first three items below come to roughly that between them.  Nothing in
-between buys anything at all, which makes 60ms the target worth aiming at
-rather than a general wish for speed.
+Because the flip waits for the flyback, the frame rate can only be 50
+divided by a whole number: 16.7, 12.5, 10, 8.3, and so on.  Work that does
+not cross one of those thresholds buys nothing visible at all.
+
+The quiet frame does 65ms of work and so lands on four PAL frames; **getting
+it under 60ms would jump straight to 16.7 a second**, and the first three
+items below come to roughly that between them.
+
+The busy frame does 163ms and lands on nine.  There the thresholds are far
+apart -- 160ms, then 140, then 120 -- so it needs real reductions rather
+than a few microseconds, and only the items that cut *drawing* touch it:
+**1**, **3** and **7**.  Those three are the plan.  The rest are worth doing
+on their own merits but will not change what the player feels when three
+machines come at them.
 
 ### 1. Share the projection between vertices on the same corner
 
@@ -29,7 +44,7 @@ horizontal divide; only the vertical one differs.
 
 For a box that is `4 x (PROJZ + one divide) + 8 x one divide` instead of
 `8 x PROJXY` -- about **27% off the per-vertex cost**, which is the largest
-single item in `SCENE`.  Needs a per-corner pass storing `sx`, `f` and `s`,
+single item in `SCENE` and grows with every machine on screen.  Needs a per-corner pass storing `sx`, `f` and `s`,
 then a vertex pass that only does the vertical.  Perhaps sixty lines.
 
 ### 2. Round after dropping the byte, not before
@@ -48,7 +63,8 @@ tests is that they agree byte for byte, and that must stay true.
 Every pixel currently pays `rrc d` and a branch to work out which half of the
 byte it is in.  Unrolled into an even case and an odd case, the byte to write
 is one of two constants settled when the line starts, and the branch goes.
-Estimated **20% off line drawing**, which is most of `SCENE`.
+Estimated **20% off line drawing**, which is most of `SCENE` and almost all
+of the gap between a quiet frame and a busy one.
 
 ### 4. Clear a wedge, not a rectangle
 
@@ -57,6 +73,9 @@ usually a wedge -- wide at the horizon, narrow above and below -- so the box
 holds a good deal of black.  Per-row extents would be exact, but updating
 them per pixel is far too dear; per *character row* (eight lines) would cost
 little and recover most of it.  Estimated 3-4ms.
+
+Low priority on the evidence: clearing is 14ms quiet and 16ms busy, so it is
+not where the frame goes, and a busy frame fills the box anyway.
 
 ### 5. A combined multiply-divide for the clipper
 
@@ -86,6 +105,8 @@ face lists; with an edge-to-face table and the sign of one screen-space cross
 product per face, an edge could be drawn only when a face that owns it faces
 the camera.  A box loses three of its twelve edges, so it is worth maybe 25%
 of the pixels -- but the real gain is that the picture stops being a thicket.
+**This is one of the three that moves the busy frame**, and it is the only
+one that also makes the game easier to read.
 Wants an exact enough cross product; the quarter-square multiply on reduced
 operands is likely sufficient and cheap.
 
