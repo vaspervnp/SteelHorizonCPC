@@ -11,31 +11,37 @@ the next sector alive.
 
 ```
 make            # the tables, the fonts, build/tank.bin
-make play       # run it in a headless CPC and save frames
+make disc       # build/steel.dsk: put it in a CPC and type RUN"DISC
+make play       # a few seconds of sector one in a headless CPC, as a sheet
 make bench      # where a frame's microseconds actually go
-make test       # the arithmetic, the line routine, a shell against a tank
+make test       # the arithmetic, the picture, the rules, the disc
+make soak       # a monkey at the controls: every sector, then ten minutes
 ```
 
-`build/tank.bin` loads at `&4000` and is entered there.  It takes over the
-machine: mode 0, interrupts off, both ROMs paged out, so all 64K is RAM and
-the timing is ours.
+`build/steel.dsk` is a plain DATA-format disc with the game and a one-line
+loader on it.  The binary itself, `build/tank.bin`, loads at `&2000` and is
+entered there.  It takes over the machine: mode 0, both ROMs paged out, so
+all 64K is RAM and the timing is ours.
 
 ```
-    left / right      turn
-    up / down         drive, reverse
+    left / right      turn                    the stick does all of this
+    up / down         drive, reverse          as well, and its button fires
     space             fire
+    P                 pause
+    ESC               give the sector up
 ```
 
-Nine sectors, five kinds of machine, a base between sectors where the
-salvage you took is the money you spend.  The whole design is in
-[docs/design.md](docs/design.md), and what is still missing from it -- with
-what each piece would cost -- is in [plan.md](plan.md).
+Nine sectors, five kinds of machine that behave differently from each other,
+four kinds of orders, and a base between sectors where the salvage you took
+is the money you spend.  The whole design is in
+[docs/design.md](docs/design.md); what was done to get here, with what each
+piece bought, and what is still worth doing, is in [plan.md](plan.md).
 
 ## How it is built
 
 Nothing in the frame computes a sine.  A world of boxes, ramps, columns and
 slabs, each standing on a cell and facing one of 64 headings, holds far fewer
-distinct numbers than it looks, and all of them fit in **4192 bytes of
+distinct numbers than it looks, and all of them fit in **4096 bytes of
 table**.  A frame is one rotation per object and then additions.
 
 | table | size | what it holds |
@@ -43,7 +49,6 @@ table**.  A frame is one rotation per object and then additions.
 | `SC` | 256 B | cos and sin of all 64 headings, scaled by **255** |
 | `RSC` | 2048 B | radius times cos and sin -- **one page per radius 1..8** |
 | `NRM` `RCPF` `RCPS` | 768 B | the perspective divide, without dividing |
-| `RND` | 96 B | `1 << (s-1)` as 24 bits, so a shift can round to nearest |
 | `QSQL`/`QSQH` | 1024 B | quarter squares, for the one multiply there is |
 
 Three of those are worth a paragraph.
@@ -65,103 +70,157 @@ crate.  Neither needs a multiply.
 far to shift `z` to bring it into 256..511; the low byte of the result is the
 index, and the mantissa is `256+f`, nine bits out of one byte with the
 leading one implied.  So `x*FOCAL/z` is `(x<<8)` plus a single multiply and a
-shift, and one 256-entry table serves every depth out to the horizon.
+shift, and one 256-entry table serves every depth out to the horizon.  The
+shift is never less than nine, so the low byte of the product is dropped
+first and the rounding is the carry out of the last shift: sixteen bits all
+the way, and bit for bit the answer the 24-bit sum gave.
 
-The same table does the rest of the game.  The tank's step along its heading
-is one read of `RSC`.  So is a shell's flight, and the point eight cells away
-where a machine comes in.  Which way a machine should turn to face you is the
-sign of a cross product of two bytes.
+The same tables do the rest of the game.  The tank's step along its heading
+is one read of `RSC`.  So is a shell's flight, a machine's step, the point
+eight cells away where one comes in, and the spacing of the posts in the
+fence.  Which way a machine should turn to face you is the sign of a cross
+product of two bytes.
 
 ## What a frame costs
 
 Measured on a 4MHz CPC in mode 0, not estimated.  `tools/t_frame.py` times
-two fixed scenes so that two builds can be compared figure for figure: a
-**quiet** one, the opening frames of sector one before anything has come in,
-and a **busy** one, three machines parked in view with one of them close.
+three fixed scenes: open ground at the start of a sector; the middle of the
+field, looking across its cover; and three machines parked in front of the
+gun, one of them close.
 
-| | quiet | busy |
-| --- | --- | --- |
-| reading the keys | 294 | 294 |
-| the player | 59 | 59 |
-| the machines, hunting and firing | 220 | 220 |
-| the shells | 115 | 115 |
-| the sound | 435 | 435 |
-| clearing what was drawn | 13960 | 15778 |
-| the world | 37687 | **132723** |
-| the panel | 12508 | 12954 |
-| waiting for the flyback | 15012 | 16999 |
-| **a whole frame** | **80415, so 12.4 a second** | **179702, so 5.6** |
+| microseconds | open ground | the field | three machines |
+| --- | --- | --- | --- |
+| reading the keys and the stick | 368 | 377 | 368 |
+| the game: every tick the last frame took | 495 | 1061 | 1573 |
+| the mountains | 1239 | 1254 | 1212 |
+| the world, into a list of lines | 4441 | 19004 | 35498 |
+| the fence | 179 | 188 | 179 |
+| clearing what was drawn | 2017 | 7851 | 10466 |
+| drawing the list | 1608 | 10905 | 12576 |
+| sights, panel, scanner | 1675 | 1699 | 2970 |
+| **work in a frame** | **12083** | **42400** | **64903** |
+| **frames a second** | **50** | **23.6** | **15.4** |
 
-Both of those are worth saying out loud, because the second is less than half
-the first and it arrives exactly when the player most wants the first.
-Drawing three solids close up is 95 milliseconds; nothing else in the table
-moves at all.
+Open ground is twelve milliseconds of work and then a wait: it is held to the
+display's fifty.
 
-What does not move is the point.  All of the game -- machines hunting,
-turning, firing, shells flying and striking, the scoring, the sound -- costs
-**about one millisecond** whether the sector is empty or full, because every
-heading it needs is a read of `RSC` and every bearing is the sign of one byte
-multiply.  The frame is drawing, and nothing else.
+Where this started, the open-ground frame was 80415 and the three machines
+were 179702: 12.4 and 5.6 frames a second.  (The ground is not quite the
+same ground -- each sector now scatters its own cover, and there is a fence
+and a skyline that were not there -- but the machines are the same
+machines.)  What got it from there to here, largest first:
 
-Two decisions took the quiet frame from 9.7 frames a second to 12.4, and
-neither was a clever instruction.
+**The frame is not held to the display.**  A frame used to finish, wait for
+the flyback, and swap buffers, so the rate could only be fifty over a whole
+number: 41 milliseconds of work became 60.  Now the picture is worked out as
+a list of lines, which touches no screen memory, while the last one is still
+waiting to be shown; only the drawing waits for the buffer, and by then it
+has usually stopped having to.  The game itself runs on the interrupt, not
+on the frame: however long a frame took, that many fiftieths of a second are
+played before the next.  A slow frame costs smoothness and never speed.
 
-You are looking out of the tank through a **slit 96 by 120**, three fifths of
-the screen each way and a little over a third of its area.  Everything round
-it is hull, drawn once into each of the two buffers when a sector begins and
-never touched again, so the frame only ever clears and redraws what can
-actually change.
+**A box is four corners and two heights.**  The depth's reciprocal and the
+screen column belong to a corner of the footprint, not to a vertex, so both
+are worked out once and every vertex standing on that corner pays for one
+divide, its own row.
 
-And objects are **culled by distance before they are rotated, not after**.  A
-box test costs twenty microseconds and the rotation costs a thousand, and
-most of a sector is out of sight most of the time.
+**Lines are drawn a byte at a time.**  A mode 0 byte is a left pixel and a
+right one; the loops are unrolled by that pair and the pen is patched into
+them when it changes, so no pixel works out which half of the byte it is in.
+A line that is exactly upright -- every vertical edge, since the camera only
+yaws -- has a loop of its own with no error term: 10 microseconds a pixel
+where it was 30.
 
-Neither of those helps the busy frame much, which is the honest reading of
-the table: what is left to win is in the drawing itself, and
-[plan.md](plan.md) says where.
+**What is behind is not drawn.**  The camera only yaws, so a wall is seen
+from outside exactly when two of its corners come out in a known order
+across the screen: one sixteen-bit compare of two columns that were worked
+out anyway.  An edge is drawn if either face it belongs to is seen.  A box
+loses three edges in twelve, and stops being a thicket.
+
+**Scenery is turned without multiplying.**  Cover stands on whole cells, and
+a small number times a cosine is a table that is made once a heading.  The
+camera's own place is turned once a frame by the same matrix and taken off.
+
+**Only what was drawn is cleared**, a character row at a time: each row
+remembers the span of columns anything was drawn in.  The horizon never
+moves, so it is never redrawn -- the one line it is on is cleared to the
+horizon's own colour.  The panel is not cleared at all: each buffer
+remembers the figures it is showing and is touched only when they change.
+
+Two decisions from before all that still do a good deal of the work.  You
+are looking out of the tank through a **slit 96 by 120**, a little over a
+third of the screen, and everything round it is hull, drawn once.  And
+objects are **culled before they are rotated, not after**.
 
 ## What is checked, and how
 
 Every number in here was checked against a headless CPC rather than by eye.
 
 `tools/t_tables.py` lays the generated include down the way the assembler
-would -- a flat image plus label offsets, honouring every `align` -- and
-checks the quarter squares exhaustively, `SC` and `RSC` against `math.cos`,
-the page alignment the code depends on, and the whole integer pipeline
-against double-precision float over twelve thousand on-screen vertices:
-median 0.35 px, worst 1.10.
+would and checks the quarter squares exhaustively, `SC` and `RSC` against
+`math.cos`, the page alignment the code depends on, and the whole integer
+pipeline against double-precision float over twelve thousand on-screen
+vertices: median 0.35 px, worst 1.10.
 
-`tools/t_z80.py` then runs the actual Z80 against the same arithmetic written
-out in Python and requires them to agree **byte for byte**, not within a
-tolerance, reading the tables back out of the emulator's own memory.
-`t_line.py` checks every pixel the line routine lights, `t_hit.py` puts a
-machine in front of the gun and fires, and `t_flow.py` walks the title, a
-briefing, a sector, the debrief and the base.
+`tools/t_z80.py` runs the actual Z80 against the same arithmetic written out
+in Python and requires them to agree **byte for byte**.  `t_line.py` draws
+random lines and compares every pixel with Bresenham.
 
-That is what caught the real bugs: an `add a,a` that overflowed on screen row
-199, an `add hl,de` that ate the carry picking a pixel mask, and a clamp that
-compared signed positions with an unsigned subtract and teleported the player
-into the corner of the battlefield.
+`tools/t_scene.py` checks the picture itself.  It stands the player at
+twenty spots, lets the Z80 draw the frame, and compares what is lit in the
+slit with a float renderer that culls, cuts at the near plane, hides and
+clips the obvious way: every lit pixel must lie on an edge that should be
+there, and every edge that should be there must be lit.  Then it photographs
+a still scene at forty odd moments, which must all be the same picture --
+the buffers are swapped by an interrupt while the next frame is already
+being worked out, and this is what says nothing is ever shown half drawn.
+
+`tools/t_play.py` plays the rules, three dozen of them, one at a time: a
+shell reaches a tank and is paid for; cover stops a shell, theirs as well; a
+Drone rams and nobody is paid; a Scout goes round you; the Dreadnought's
+front plate rings and its back does not; three seconds are three seconds
+whatever was drawn.  `t_flow.py` walks title, briefing, sector, debrief and
+base; `t_disc.py` puts the disc in a 6128 and types `RUN"DISC`; `t_soak.py`
+leaves a monkey at the controls for a minute in every sector and then ten
+minutes of the whole game, and checks the machine is still the game.
+
+That is what caught the real bugs.  From before: an `add a,a` that
+overflowed on screen row 199, an `add hl,de` that ate the carry picking a
+pixel mask, a clamp that compared signed positions with an unsigned
+subtract.  And since: an interrupt handler that did not save the flags, so
+that once in a while a compare and its jump disagreed and the keyboard scan
+ran on over the font; an assembler that does its sums in floating point, so
+that `68/8` was 8.5 and the horizon was put back one row too low; and a
+program that could not be started below `&4000` by jumping to it, because
+the firmware's ROM is in the way until it is paged out.
 
 ## Layout
 
 ```
 src/vec3d.asm      the transform: rotate, footprint, project
-src/line.asm       clipped line drawing for mode 0
-src/render.asm     an object list onto the screen
-src/cpc.asm        the machine: screen, palette, keyboard, page flipping
-game/tank.asm      the sector: the player, the machines, the shells
+src/line.asm       line drawing for mode 0, the clipper, the display list
+src/render.asm     an object list into a list of lines
+src/cpc.asm        the machine: screen, clear, keys, clock, buffer swap
+src/ram.asm        scratch below the program, kept out of the binary
+game/tank.asm      the frame, the tick, the player
+game/world.asm     the ground: cover, the map of it, the fence, the skyline
+game/enemy.asm     the machines, and how each kind behaves
+game/shots.asm     shells in flight
+game/hud.asm       sights, panel, scanner
+game/sound.asm     the AY: engine, gun, warning, blast
 game/flow.asm      the title, the briefing, the base, the endings
 game/cockpit.asm   the hull you are sitting inside
 game/text.asm      two faces: a panel font, and a stroke font for the title
 tools/gen3d.py     writes src/gen_tab3d.inc
-tools/prims.py     the primitive catalogue: footprints, heights, edges
+tools/prims.py     the primitive catalogue: footprints, heights, edges, faces
 tools/genfont.py   writes game/font.inc
+tools/mkdsk.py     writes build/steel.dsk
+tools/harness.py   builds, boots a headless CPC and gets into a sector
 ```
 
-The tables and the primitive catalogue come from
-[Vector3DCPC](../Vector3DCPC), where they are developed with a demo of their
-own; this repository carries the copy the game is built against.
+The tables and the primitive catalogue began in
+[Vector3DCPC](../Vector3DCPC); this repository carries the copy the game is
+built against, and has since moved on from it.
 
 Needs [rasm](https://github.com/EdouardBERGE/rasm) to assemble.  The tests
 want a headless CPC with `run_us()`; without one, `make` still builds.

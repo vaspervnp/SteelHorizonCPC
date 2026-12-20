@@ -397,16 +397,6 @@ RCPS
     defb #0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A
     defb #0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A
     defb #0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A,#0A
-; 1<<(s-1) as 24 bits, so a shift right by s can round
-RND
-    defb #00,#00,#00,#01,#00,#00,#02,#00,#00,#04,#00,#00
-    defb #08,#00,#00,#10,#00,#00,#20,#00,#00,#40,#00,#00
-    defb #80,#00,#00,#00,#01,#00,#00,#02,#00,#00,#04,#00
-    defb #00,#08,#00,#00,#10,#00,#00,#20,#00,#00,#40,#00
-    defb #00,#80,#00,#00,#00,#01,#00,#00,#02,#00,#00,#04
-    defb #00,#00,#08,#00,#00,#10,#00,#00,#20,#00,#00,#40
-    defb #00,#00,#80,#00,#00,#00,#00,#00,#00,#00,#00,#00
-    defb #00,#00,#00,#00,#00,#00,#00,#00,#00,#00,#00,#00
 
     align 256
 ; quarter squares n*n/4, low byte
@@ -481,10 +471,13 @@ QSQH
     defb #F0,#F1,#F2,#F3,#F4,#F5,#F6,#F7,#F8,#F9,#FA,#FB,#FC,#FD,#FE,#FF
 
 ; ---- the primitives ------------------------------------------
-; Each one: a vertex list (corner, height), an edge list and a
-; face list.  `corner` indexes the footprint the table above
-; builds; #FF means the axis, the middle of the footprint.
-; `height` is in half-cells and no heading ever changes it.
+; Each one: a vertex list, an edge list and a list of face tests.
+; A vertex is (corner record, height): the offset of the corner's
+; record in the renderer's scratch -- 128 is the axis, the middle of
+; the footprint -- and twice the height in half-cells, which is the
+; offset into the three heights the renderer works out.
+; An edge is (vertex, vertex, face, face): the faces are offsets
+; into the vertex page, and the edge is drawn if either is seen.
 
 P_POLE     equ 0
 P_QUAD     equ 1
@@ -496,134 +489,158 @@ P_TETRA    equ 6
 P_OCTA     equ 7
 P_PRISM6   equ 8
 P_PRISM8   equ 9
+P_MAST     equ 10
 
-NPRIM       equ 10
+NPRIM       equ 11
+V3D_CORNSZ  equ 16
+V3D_AXIS    equ 128
+V3D_FVIS    equ 80
+V3D_ALWAYS  equ 95
 
-; POLE: 2 vertices, (corner, height)
+; POLE: 2 vertices, (corner record, height)
 PV_POLE
-    defb #00,#00,#00,#02
-; POLE: 1 edges, #FF ends the list
+    defb #00,#00,#00,#04
+; POLE: 1 edges, (vertex, vertex, face, face), #FF ends
 PE_POLE
-    defb #00,#01,#FF
+    defb #00,#01,#5F,#5F,#FF
+; POLE: 0 face tests, #FD ends
+PT_POLE
+    defb #FD
 
-; QUAD: 4 vertices, (corner, height)
+; QUAD: 4 vertices, (corner record, height)
 PV_QUAD
-    defb #00,#00,#01,#00,#01,#02,#00,#02
-; QUAD: 4 edges, #FF ends the list
+    defb #00,#00,#10,#00,#10,#04,#00,#04
+; QUAD: 4 edges, (vertex, vertex, face, face), #FF ends
 PE_QUAD
-    defb #00,#01,#01,#02,#02,#03,#03,#00,#FF
-; QUAD: 1 faces, count then vertices, 0 ends
-PF_QUAD
-    defb #04,#00,#01,#02,#03,#00
+    defb #00,#01,#5F,#5F,#01,#02,#5F,#5F,#02,#03,#5F,#5F,#03,#00,#5F,#5F
+    defb #FF
+; QUAD: 0 face tests, #FD ends
+PT_QUAD
+    defb #FD
 
-; FLOOR: 4 vertices, (corner, height)
+; FLOOR: 4 vertices, (corner record, height)
 PV_FLOOR
-    defb #00,#00,#01,#00,#02,#00,#03,#00
-; FLOOR: 4 edges, #FF ends the list
+    defb #00,#00,#10,#00,#20,#00,#30,#00
+; FLOOR: 4 edges, (vertex, vertex, face, face), #FF ends
 PE_FLOOR
-    defb #00,#01,#01,#02,#02,#03,#03,#00,#FF
-; FLOOR: 1 faces, count then vertices, 0 ends
-PF_FLOOR
-    defb #04,#00,#01,#02,#03,#00
+    defb #00,#01,#5F,#5F,#01,#02,#5F,#5F,#02,#03,#5F,#5F,#03,#00,#5F,#5F
+    defb #FF
+; FLOOR: 0 face tests, #FD ends
+PT_FLOOR
+    defb #FD
 
-; BOX: 8 vertices, (corner, height)
+; BOX: 8 vertices, (corner record, height)
 PV_BOX
-    defb #00,#00,#01,#00,#02,#00,#03,#00,#00,#02,#01,#02,#02,#02,#03,#02
-; BOX: 12 edges, #FF ends the list
+    defb #00,#00,#10,#00,#20,#00,#30,#00,#00,#04,#10,#04,#20,#04,#30,#04
+; BOX: 12 edges, (vertex, vertex, face, face), #FF ends
 PE_BOX
-    defb #00,#01,#04,#05,#00,#04,#01,#02,#05,#06,#01,#05,#02,#03,#06,#07
-    defb #02,#06,#03,#00,#07,#04,#03,#07,#FF
-; BOX: 6 faces, count then vertices, 0 ends
-PF_BOX
-    defb #04,#03,#02,#01,#00,#04,#04,#05,#06,#07,#04,#00,#01,#05,#04,#04
-    defb #01,#02,#06,#05,#04,#02,#03,#07,#06,#04,#03,#00,#04,#07,#00
+    defb #00,#01,#50,#52,#04,#05,#51,#52,#00,#04,#52,#55,#01,#02,#50,#53
+    defb #05,#06,#51,#53,#01,#05,#52,#53,#02,#03,#50,#54,#06,#07,#51,#54
+    defb #02,#06,#53,#54,#03,#00,#50,#55,#07,#04,#51,#55,#03,#07,#54,#55
+    defb #FF
+; BOX: 6 face tests, #FD ends
+PT_BOX
+    defb #FE,#00,#FF,#04,#10,#00,#20,#10,#30,#20,#00,#30,#FD
 
-; WEDGE: 6 vertices, (corner, height)
+; WEDGE: 6 vertices, (corner record, height)
 PV_WEDGE
-    defb #00,#00,#01,#00,#02,#00,#03,#00,#00,#02,#01,#02
-; WEDGE: 9 edges, #FF ends the list
+    defb #00,#00,#10,#00,#20,#00,#30,#00,#00,#04,#10,#04
+; WEDGE: 9 edges, (vertex, vertex, face, face), #FF ends
 PE_WEDGE
-    defb #00,#01,#01,#02,#02,#03,#03,#00,#00,#04,#01,#05,#04,#05,#04,#03
-    defb #05,#02,#FF
-; WEDGE: 5 faces, count then vertices, 0 ends
-PF_WEDGE
-    defb #04,#03,#02,#01,#00,#04,#00,#01,#05,#04,#04,#04,#05,#02,#03,#03
-    defb #01,#02,#05,#03,#03,#00,#04,#00
+    defb #00,#01,#50,#51,#01,#02,#50,#53,#02,#03,#50,#52,#03,#00,#50,#54
+    defb #00,#04,#51,#54,#01,#05,#51,#53,#04,#05,#51,#52,#04,#03,#52,#54
+    defb #05,#02,#52,#53,#FF
+; WEDGE: 5 face tests, #FD ends
+PT_WEDGE
+    defb #FE,#00,#10,#00,#00,#10,#20,#10,#00,#30,#FD
 
-; PYR: 5 vertices, (corner, height)
+; PYR: 5 vertices, (corner record, height)
 PV_PYR
-    defb #00,#00,#01,#00,#02,#00,#03,#00,#FF,#02
-; PYR: 8 edges, #FF ends the list
+    defb #00,#00,#10,#00,#20,#00,#30,#00,#80,#04
+; PYR: 8 edges, (vertex, vertex, face, face), #FF ends
 PE_PYR
-    defb #00,#01,#01,#02,#02,#03,#03,#00,#00,#04,#01,#04,#02,#04,#03,#04
+    defb #00,#01,#50,#51,#01,#02,#50,#52,#02,#03,#50,#53,#03,#00,#50,#54
+    defb #00,#04,#51,#54,#01,#04,#51,#52,#02,#04,#52,#53,#03,#04,#53,#54
     defb #FF
-; PYR: 5 faces, count then vertices, 0 ends
-PF_PYR
-    defb #04,#03,#02,#01,#00,#03,#00,#01,#04,#03,#01,#02,#04,#03,#02,#03
-    defb #04,#03,#03,#00,#04,#00
+; PYR: 5 face tests, #FD ends
+PT_PYR
+    defb #FE,#00,#10,#00,#20,#10,#30,#20,#00,#30,#FD
 
-; TETRA: 4 vertices, (corner, height)
+; TETRA: 4 vertices, (corner record, height)
 PV_TETRA
-    defb #00,#00,#01,#00,#02,#00,#FF,#02
-; TETRA: 6 edges, #FF ends the list
+    defb #00,#00,#10,#00,#20,#00,#80,#04
+; TETRA: 6 edges, (vertex, vertex, face, face), #FF ends
 PE_TETRA
-    defb #00,#01,#01,#02,#02,#00,#00,#03,#01,#03,#02,#03,#FF
-; TETRA: 4 faces, count then vertices, 0 ends
-PF_TETRA
-    defb #03,#02,#01,#00,#03,#00,#01,#03,#03,#01,#02,#03,#03,#02,#00,#03
-    defb #00
+    defb #00,#01,#50,#51,#01,#02,#50,#52,#02,#00,#50,#53,#00,#03,#51,#53
+    defb #01,#03,#51,#52,#02,#03,#52,#53,#FF
+; TETRA: 4 face tests, #FD ends
+PT_TETRA
+    defb #FE,#00,#10,#00,#20,#10,#00,#20,#FD
 
-; OCTA: 6 vertices, (corner, height)
+; OCTA: 6 vertices, (corner record, height)
 PV_OCTA
-    defb #00,#01,#01,#01,#02,#01,#03,#01,#FF,#00,#FF,#02
-; OCTA: 12 edges, #FF ends the list
+    defb #00,#02,#10,#02,#20,#02,#30,#02,#80,#00,#80,#04
+; OCTA: 12 edges, (vertex, vertex, face, face), #FF ends
 PE_OCTA
-    defb #00,#01,#01,#02,#02,#03,#03,#00,#00,#04,#01,#04,#02,#04,#03,#04
-    defb #00,#05,#01,#05,#02,#05,#03,#05,#FF
-; OCTA: 8 faces, count then vertices, 0 ends
-PF_OCTA
-    defb #03,#00,#01,#05,#03,#01,#02,#05,#03,#02,#03,#05,#03,#03,#00,#05
-    defb #03,#01,#00,#04,#03,#02,#01,#04,#03,#03,#02,#04,#03,#00,#03,#04
-    defb #00
-
-; PRISM6: 12 vertices, (corner, height)
-PV_PRISM6
-    defb #00,#00,#01,#00,#02,#00,#03,#00,#04,#00,#05,#00,#00,#02,#01,#02
-    defb #02,#02,#03,#02,#04,#02,#05,#02
-; PRISM6: 18 edges, #FF ends the list
-PE_PRISM6
-    defb #00,#01,#06,#07,#00,#06,#01,#02,#07,#08,#01,#07,#02,#03,#08,#09
-    defb #02,#08,#03,#04,#09,#0A,#03,#09,#04,#05,#0A,#0B,#04,#0A,#05,#00
-    defb #0B,#06,#05,#0B,#FF
-; PRISM6: 8 faces, count then vertices, 0 ends
-PF_PRISM6
-    defb #06,#05,#04,#03,#02,#01,#00,#06,#06,#07,#08,#09,#0A,#0B,#04,#00
-    defb #01,#07,#06,#04,#01,#02,#08,#07,#04,#02,#03,#09,#08,#04,#03,#04
-    defb #0A,#09,#04,#04,#05,#0B,#0A,#04,#05,#00,#06,#0B,#00
-
-; PRISM8: 16 vertices, (corner, height)
-PV_PRISM8
-    defb #00,#00,#01,#00,#02,#00,#03,#00,#04,#00,#05,#00,#06,#00,#07,#00
-    defb #00,#02,#01,#02,#02,#02,#03,#02,#04,#02,#05,#02,#06,#02,#07,#02
-; PRISM8: 24 edges, #FF ends the list
-PE_PRISM8
-    defb #00,#01,#08,#09,#00,#08,#01,#02,#09,#0A,#01,#09,#02,#03,#0A,#0B
-    defb #02,#0A,#03,#04,#0B,#0C,#03,#0B,#04,#05,#0C,#0D,#04,#0C,#05,#06
-    defb #0D,#0E,#05,#0D,#06,#07,#0E,#0F,#06,#0E,#07,#00,#0F,#08,#07,#0F
+    defb #00,#01,#50,#54,#01,#02,#51,#55,#02,#03,#52,#56,#03,#00,#53,#57
+    defb #00,#04,#54,#57,#01,#04,#54,#55,#02,#04,#55,#56,#03,#04,#56,#57
+    defb #00,#05,#50,#53,#01,#05,#50,#51,#02,#05,#51,#52,#03,#05,#52,#53
     defb #FF
-; PRISM8: 10 faces, count then vertices, 0 ends
-PF_PRISM8
-    defb #08,#07,#06,#05,#04,#03,#02,#01,#00,#08,#08,#09,#0A,#0B,#0C,#0D
-    defb #0E,#0F,#04,#00,#01,#09,#08,#04,#01,#02,#0A,#09,#04,#02,#03,#0B
-    defb #0A,#04,#03,#04,#0C,#0B,#04,#04,#05,#0D,#0C,#04,#05,#06,#0E,#0D
-    defb #04,#06,#07,#0F,#0E,#04,#07,#00,#08,#0F,#00
+; OCTA: 8 face tests, #FD ends
+PT_OCTA
+    defb #10,#00,#20,#10,#30,#20,#00,#30,#10,#00,#20,#10,#30,#20,#00,#30
+    defb #FD
+
+; PRISM6: 12 vertices, (corner record, height)
+PV_PRISM6
+    defb #00,#00,#10,#00,#20,#00,#30,#00,#40,#00,#50,#00,#00,#04,#10,#04
+    defb #20,#04,#30,#04,#40,#04,#50,#04
+; PRISM6: 18 edges, (vertex, vertex, face, face), #FF ends
+PE_PRISM6
+    defb #00,#01,#50,#52,#06,#07,#51,#52,#00,#06,#52,#57,#01,#02,#50,#53
+    defb #07,#08,#51,#53,#01,#07,#52,#53,#02,#03,#50,#54,#08,#09,#51,#54
+    defb #02,#08,#53,#54,#03,#04,#50,#55,#09,#0A,#51,#55,#03,#09,#54,#55
+    defb #04,#05,#50,#56,#0A,#0B,#51,#56,#04,#0A,#55,#56,#05,#00,#50,#57
+    defb #0B,#06,#51,#57,#05,#0B,#56,#57,#FF
+; PRISM6: 8 face tests, #FD ends
+PT_PRISM6
+    defb #FE,#00,#FF,#04,#10,#00,#20,#10,#30,#20,#40,#30,#50,#40,#00,#50
+    defb #FD
+
+; PRISM8: 16 vertices, (corner record, height)
+PV_PRISM8
+    defb #00,#00,#10,#00,#20,#00,#30,#00,#40,#00,#50,#00,#60,#00,#70,#00
+    defb #00,#04,#10,#04,#20,#04,#30,#04,#40,#04,#50,#04,#60,#04,#70,#04
+; PRISM8: 24 edges, (vertex, vertex, face, face), #FF ends
+PE_PRISM8
+    defb #00,#01,#50,#52,#08,#09,#51,#52,#00,#08,#52,#59,#01,#02,#50,#53
+    defb #09,#0A,#51,#53,#01,#09,#52,#53,#02,#03,#50,#54,#0A,#0B,#51,#54
+    defb #02,#0A,#53,#54,#03,#04,#50,#55,#0B,#0C,#51,#55,#03,#0B,#54,#55
+    defb #04,#05,#50,#56,#0C,#0D,#51,#56,#04,#0C,#55,#56,#05,#06,#50,#57
+    defb #0D,#0E,#51,#57,#05,#0D,#56,#57,#06,#07,#50,#58,#0E,#0F,#51,#58
+    defb #06,#0E,#57,#58,#07,#00,#50,#59,#0F,#08,#51,#59,#07,#0F,#58,#59
+    defb #FF
+; PRISM8: 10 face tests, #FD ends
+PT_PRISM8
+    defb #FE,#00,#FF,#04,#10,#00,#20,#10,#30,#20,#40,#30,#50,#40,#60,#50
+    defb #70,#60,#00,#70,#FD
+
+; MAST: 2 vertices, (corner record, height)
+PV_MAST
+    defb #80,#00,#80,#04
+; MAST: 1 edges, (vertex, vertex, face, face), #FF ends
+PE_MAST
+    defb #00,#01,#5F,#5F,#FF
+; MAST: 0 face tests, #FD ends
+PT_MAST
+    defb #FD
 
 ; footprint: 0 = rectangle (+-A +-B), n = regular n-gon
 PFOOT
-    defb #00,#00,#00,#00,#00,#00,#00,#04,#06,#08
+    defb #00,#00,#00,#00,#00,#00,#00,#04,#06,#08,#00
 ; where that n-gon's phases start
 PPHASE_AT
-    defb #00,#00,#00,#00,#00,#00,#00,#00,#04,#0A
+    defb #00,#00,#00,#00,#00,#00,#00,#00,#04,#0A,#00
 ; heading offset of each n-gon vertex; add to the heading and mask 63
 PPHASE
     defb #00,#10,#20,#30,#00,#0B,#15,#20,#2B,#35,#00,#08,#10,#18,#20,#28
@@ -639,10 +656,11 @@ PVN_TETRA    equ 4
 PVN_OCTA     equ 6
 PVN_PRISM6   equ 12
 PVN_PRISM8   equ 16
+PVN_MAST     equ 2
 
 ; how many vertices each primitive has
 PVNTAB
-    defb #02,#04,#04,#08,#06,#05,#04,#06,#0C,#10
+    defb #02,#04,#04,#08,#06,#05,#04,#06,#0C,#10,#02
 PVTAB
     defw PV_POLE
     defw PV_QUAD
@@ -654,6 +672,7 @@ PVTAB
     defw PV_OCTA
     defw PV_PRISM6
     defw PV_PRISM8
+    defw PV_MAST
 PETAB
     defw PE_POLE
     defw PE_QUAD
@@ -665,3 +684,16 @@ PETAB
     defw PE_OCTA
     defw PE_PRISM6
     defw PE_PRISM8
+    defw PE_MAST
+PTTAB
+    defw PT_POLE
+    defw PT_QUAD
+    defw PT_FLOOR
+    defw PT_BOX
+    defw PT_WEDGE
+    defw PT_PYR
+    defw PT_TETRA
+    defw PT_OCTA
+    defw PT_PRISM6
+    defw PT_PRISM8
+    defw PT_MAST

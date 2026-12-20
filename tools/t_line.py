@@ -1,26 +1,10 @@
 """Check the clipper's arithmetic, and the line routine, on the real Z80."""
-import os
 import random
-import subprocess
-import sys
 
-sys.path.insert(0, os.path.expanduser("~/cpcemu"))
-from cpc import CPC                                           # noqa: E402
+from harness import build, boot, call
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STUB = 0x7000
-subprocess.run(["rasm", "game/tank.asm", "-I", "src", "-I", "game",
-                "-o", "/tmp/tank", "-s", "-ec", "-os", "/tmp/tank.sym"],
-               cwd=HERE, check=True, stdout=subprocess.DEVNULL)
-S = {}
-for line in open("/tmp/tank.sym"):
-    p = line.split()
-    if len(p) >= 2 and p[1].startswith("#"):
-        S[p[0].upper()] = int(p[1][1:], 16)
-
-cpc = CPC()
-cpc.run_frames(120)
-cpc.write_ram(0x4000, open("/tmp/tank.bin", "rb").read())
+S = build()
+cpc = boot(start=False)
 
 
 def s16(v):
@@ -36,31 +20,12 @@ def setw(addr, v):
     cpc.write_ram(addr, bytes([v & 0xFF, (v >> 8) & 0xFF]))
 
 
-def call(routine):
-    code = [0xF3, 0xCD, S[routine] & 0xFF, S[routine] >> 8, 0x18, 0xFE]
-    cpc.write_ram(STUB, bytes(code))
-    cpc.set_pc(STUB)
-    us = 0
-    while cpc.pc != STUB + 4 and us < 20000:
-        cpc.run_us(1)
-        us += 1
-    assert us < 20000, routine + " never came back"
-    return us
-
-
 def muldiv(a, b, c):
     setw(S["MDA"], a)
     setw(S["MDB"], b)
     setw(S["MDC"], c)
-    cpc.write_ram(STUB, bytes([0xF3, 0xCD, S["MULDIV"] & 0xFF, S["MULDIV"] >> 8,
-                               0x22, 0x00, 0x90, 0x18, 0xFE]))
-    cpc.set_pc(STUB)
-    n = 0
-    while cpc.pc != STUB + 7 and n < 20000:
-        cpc.run_us(1)
-        n += 1
-    assert n < 20000, "MULDIV never came back"
-    return s16(w(0x9000)), n
+    us = call(cpc, S["MULDIV"], tail=[0x22, 0x00, 0x90])       # ld (#9000),hl
+    return s16(w(0x9000)), us
 
 
 print("\nMULDIV, (a*b)/c against Python")
@@ -81,6 +46,9 @@ for _ in range(300):
         break
 print("  300 products over quotients   %s%s"
       % ("ok" if bad is None else "FAIL", "" if bad is None else "  %r" % (bad,)))
+FAIL = []
+if bad:
+    FAIL.append("MULDIV")
 print("  MULDIV %d us" % slow)
 
 
@@ -103,24 +71,11 @@ def drawline(x0, y0, x1, y1):
     cpc.write_ram(0xC000, bytes(0x4000))
     cpc.write_ram(S["LX0"], bytes([x0, y0, x1, y1, 0xFF]))
     cpc.write_ram(S["LBASE"], bytes([0]))
-    cpc.write_ram(STUB, bytes([0xF3, 0xCD, S["LINE"] & 0xFF, S["LINE"] >> 8,
-                               0x18, 0xFE]))
-    cpc.set_pc(STUB)
-    n = 0
-    while cpc.pc != STUB + 4 and n < 40000:
-        cpc.run_us(1)
-        n += 1
-    assert n < 40000, "LINE never came back"
-    return pixels(), n
+    us = call(cpc, S["LINE"])
+    return pixels(), us
 
 
-cpc.write_ram(STUB, bytes([0xF3, 0xCD, S["MKROWS"] & 0xFF, S["MKROWS"] >> 8,
-                           0x18, 0xFE]))
-cpc.set_pc(STUB)
-for _ in range(20000):
-    if cpc.pc == STUB + 4:
-        break
-    cpc.run_us(1)
+call(cpc, S["MKROWS"])
 
 print("\nLINE, the pixels it actually lights")
 for a in ((159, 0, 159, 199), (0, 199, 0, 0), (159, 199, 0, 199),
@@ -148,10 +103,69 @@ for y in range(200):
         prev = v
 
 
-print("\nROWTAB as MKROWS left it")
+print("\nthe row table as MKROWS left it")
 for y in (0, 1, 7, 8, 71, 72, 191, 192, 198, 199):
     want = 0xC000 + (y & 7) * 0x800 + (y >> 3) * 80
-    got = w(S["ROWTAB"] + y * 2)
+    got = cpc.read_ram(S["ROWL"] + y, 1)[0] | (cpc.read_ram(S["ROWH"] + y, 1)[0] << 8)
     print("   y %3d  got %04X  want %04X  %s"
           % (y, got, want, "ok" if got == want else "WRONG"))
-print("   ROWTAB at %04X, ends %04X" % (S["ROWTAB"], S["ROWTAB"] + 400))
+    if got != want:
+        FAIL.append("row %d" % y)
+
+
+def bres(x0, y0, x1, y1):
+    """The pixels the old one-pixel-at-a-time loop lit: left to right, the
+    error starting at half the long side."""
+    if x0 > x1:
+        x0, y0, x1, y1 = x1, y1, x0, y0
+    dx, dy = x1 - x0, abs(y1 - y0)
+    sy = 1 if y1 >= y0 else -1
+    out, x, y = [], x0, y0
+    if dx >= dy:
+        e = dx >> 1
+        for _ in range(dx):
+            out.append((x, y))
+            x += 1
+            e -= dy
+            if e < 0:
+                e += dx
+                y += sy
+    else:
+        e = dy >> 1
+        for _ in range(dy):
+            out.append((x, y))
+            y += sy
+            e -= dx
+            if e < 0:
+                e += dy
+                x += 1
+    out.append((x, y))
+    return out
+
+
+print("\nLINE, pixel for pixel against Bresenham, 400 random lines")
+bad, slow = None, 0.0
+for i in range(400):
+    a = (random.randrange(160), random.randrange(200),
+         random.randrange(160), random.randrange(200))
+    if i < 40:                               # the short and the degenerate
+        a = (a[0], a[1], min(159, a[0] + i % 5), min(199, a[1] + i % 7))
+    elif i < 140:                            # and the upright, either way up
+        a = (a[0], a[1], a[0], a[3])
+    px, us = drawline(*a)
+    want = bres(*a)
+    if sorted(px) != sorted(set(want)):
+        bad = (a, len(px), len(want))
+        break
+    if len(want) > 40:
+        slow = max(slow, us / float(len(want)))
+print("  %s%s" % ("ok" if bad is None else "FAIL", "" if bad is None else "  %r" % (bad,)))
+print("  at most %.1f us a pixel on a line of any length" % slow)
+if bad:
+    FAIL.append("LINE")
+
+print()
+if FAIL:
+    print("FAILED: " + ", ".join(FAIL))
+    raise SystemExit(1)
+print("the line routine and the clipper's arithmetic are right")

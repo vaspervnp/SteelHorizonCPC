@@ -145,4 +145,7 @@ for _n in (6, 8):
     PRIMS.append(Prim("PRISM%d" % _n, "ngon%d" % _n, _v, _e, _f,
                       "a %d-sided column: pillars, towers, tanks" % _n))
 
+PRIMS.append(Prim("MAST", "quad", [(-1, 0), (-1, 2)], [(0, 1)], [],
+                  "one edge on the axis: a shell in flight, a flagpole"))
+
 BY_NAME = {p.name: p for p in PRIMS}

@@ -1,225 +1,221 @@
-# What is left
+# What was done, and what is left
 
-Where the game stands, and what is worth doing next.  Figures marked
-**measured** came off a headless 4MHz CPC; the rest are estimates and are
-marked as such.
+Where the game stands.  Every figure here is **measured** on a headless 4MHz
+CPC unless it says it is an estimate.
 
-A frame today costs **80415 microseconds** -- 12.4 a second -- when the
-sector is quiet, and **179702**, 5.6 a second, with three machines in view
-and one of them close.  The game logic is about one millisecond in either
-case; everything else is drawing.
+A frame used to cost **80415 microseconds** -- 12.4 a second -- on open
+ground, and **179702**, 5.6 a second, with three machines in front of the
+gun.  The same two scenes now:
 
-**The busy figure is the one that matters.**  It is less than half the quiet
-one, and it arrives exactly when the player most needs the frame rate: with
-machines closing on them.  Drawing three solids up close is 95 milliseconds
-of the 132 that `SCENE` costs there, and nothing else in the breakdown moves
-at all between the two scenes.  So the list below is ordered by what it does
-to the busy frame, not the quiet one.
+| | before | now |
+| --- | --- | --- |
+| open ground | 80415, 12.4 a second | 12083 of work, **held at 50** |
+| three machines, one close | 179702, 5.6 a second | 64903, **15.4 a second** |
+| the middle of the field, across its cover | -- | 42400, 23.6 a second |
 
----
-
-## Speed
-
-Because the flip waits for the flyback, the frame rate can only be 50
-divided by a whole number: 16.7, 12.5, 10, 8.3, and so on.  Work that does
-not cross one of those thresholds buys nothing visible at all.
-
-The quiet frame does 65ms of work and so lands on four PAL frames; **getting
-it under 60ms would jump straight to 16.7 a second**, and the first three
-items below come to roughly that between them.
-
-The busy frame does 163ms and lands on nine.  There the thresholds are far
-apart -- 160ms, then 140, then 120 -- so it needs real reductions rather
-than a few microseconds, and only the items that cut *drawing* touch it:
-**1**, **3** and **7**.  Those three are the plan.  The rest are worth doing
-on their own merits but will not change what the player feels when three
-machines come at them.
-
-### 1. Share the projection between vertices on the same corner
-
-The catalogue is footprints and heights: a box is four corners and two
-heights, not eight unrelated vertices.  Both vertices on a corner have the
-same `vx` and `vz`, so they share the depth normalisation *and* the
-horizontal divide; only the vertical one differs.
-
-For a box that is `4 x (PROJZ + one divide) + 8 x one divide` instead of
-`8 x PROJXY` -- about **27% off the per-vertex cost**, which is the largest
-single item in `SCENE` and grows with every machine on screen.  Needs a per-corner pass storing `sx`, `f` and `s`,
-then a vertex pass that only does the vertical.  Perhaps sixty lines.
-
-### 2. Round after dropping the byte, not before
-
-`PROJM` adds `1 << (s-1)` as a 24-bit constant out of `RND` before shifting.
-Rounding *after* the byte is dropped needs only an eight-entry single-byte
-table and costs about **46 microseconds less per divide**, near 12% of the
-per-vertex cost.
-
-It changes the answer by at most one in the last place, so `t_tables.py` and
-the Python model have to change in the same commit -- the point of those
-tests is that they agree byte for byte, and that must stay true.
-
-### 3. Unroll the x-major line loop by two
-
-Every pixel currently pays `rrc d` and a branch to work out which half of the
-byte it is in.  Unrolled into an even case and an odd case, the byte to write
-is one of two constants settled when the line starts, and the branch goes.
-Estimated **20% off line drawing**, which is most of `SCENE` and almost all
-of the gap between a quiet frame and a busy one.
-
-### 4. Clear a wedge, not a rectangle
-
-The clear tracks one bounding box.  A sector seen through the slit is
-usually a wedge -- wide at the horizon, narrow above and below -- so the box
-holds a good deal of black.  Per-row extents would be exact, but updating
-them per pixel is far too dear; per *character row* (eight lines) would cost
-little and recover most of it.  Estimated 3-4ms.
-
-Low priority on the evidence: clearing is 14ms quiet and 16ms busy, so it is
-not where the frame goes, and a busy frame fills the box anyway.
-
-### 5. A combined multiply-divide for the clipper
-
-`MULDIV` is **990 microseconds measured**: a 16x16 into 32, then 32 over 16.
-Because the clipper always has `|b| <= |c|`, one loop over the bits of `a`
-with a running remainder gives the same answer in sixteen iterations and
-about **350 microseconds**.  It only runs on edges that cross the edge of the
-slit -- a handful a frame -- so this is worth perhaps 2ms, but the routine
-gets shorter as well as faster.
+The binary is 19260 bytes at `&2000`, the tables 4096 of them.  `make test`
+passes; `make soak` passes: a minute of random keys in each of the nine
+sectors, then ten minutes of the whole game.
 
 ---
 
-## Correctness
+## Done
 
-### 6. Clip to the near plane instead of dropping the edge
+The numbers in brackets are the old list's, for anyone who had it open.
 
-An edge with either end closer than one cell is simply not drawn.  A machine
-that closes on you therefore comes apart before it reaches you, which looks
-like a fault because it is one.  The fix is to interpolate the near end to
-`z = NEAR` -- one divide per crossing edge, and the clipper already has the
-machinery.  **This is the most visible defect in the game.**
+### Speed
 
-### 7. Hidden lines
+**The frame is no longer held to the display.**  Not on the old list, and
+the largest single thing.  The picture is worked out as a list of clipped
+lines while the previous frame is still waiting to be shown; the buffers are
+swapped by the flyback interrupt; only the drawing waits for a buffer.  The
+rate used to be fifty over a whole number, so 41ms of work was shown as 60;
+now 42ms of work is 42ms.
 
-Every solid is drawn right through itself.  The catalogue already carries
-face lists; with an edge-to-face table and the sign of one screen-space cross
-product per face, an edge could be drawn only when a face that owns it faces
-the camera.  A box loses three of its twelve edges, so it is worth maybe 25%
-of the pixels -- but the real gain is that the picture stops being a thicket.
-**This is one of the three that moves the busy frame**, and it is the only
-one that also makes the game easier to read.
-Wants an exact enough cross product; the quarter-square multiply on reduced
-operands is likely sufficient and cheap.
+**The game runs on a clock, not on the frame.**  The interrupt counts
+fiftieths; each frame plays as many ticks as the last one took.  A busy
+frame is less smooth and exactly as fast.  This is what made every other
+item safe to do: no speed-up changes how the game plays.
 
-### 8. The sector boundary is invisible
+**(1) One projection per corner.**  Depth, reciprocal and screen column are
+worked out per footprint corner; a vertex pays one divide, its row.
+`PROJXY` was 775 and is 501; a box is four corner passes and eight short
+ones.
 
-Four posts mark the corners of the battlefield and the player is silently
-clamped at the edge.  Driving into an invisible wall is unpleasant.  Either a
-visible line of posts along each edge, or a warning on the panel and a turn
-back, as the arcade did.
+**(2) Rounding after the byte is dropped.**  Went further than planned: the
+divide is sixteen bits throughout and the rounding is the carry out of the
+last shift, so the `RND` table is gone and the answer is *unchanged* -- the
+byte-for-byte tests did not have to move.  `PROJ` 426 to 291.
+
+**(3) Lines by the byte.**  Unrolled by pixel pair with the pen patched in;
+a loop of its own for upright lines.  A 200-line vertical was 6000 and is
+2087; a 160-pixel horizontal was 3749 and is 2335.
+
+**(4) Clearing by character row.**  Each row keeps the span that was drawn
+in.  Clearing was 13960 on open ground and is 2017.
+
+**(5) The combined multiply-divide.**  One loop over the bits with a running
+remainder: 988 to 691 at worst, and half that when the multiplier fits a
+byte, which in the slit it nearly always does.
+
+**Scenery turned from a table.**  Not on the old list.  Cover stands on
+whole cells, so its rotation is two reads of a table rebuilt when the
+heading changes.
+
+**The panel is drawn when it changes.**  It was 12508 a frame.  Sights,
+panel and scanner together are now 1675.
+
+### Correctness
+
+**(6) The near plane.**  An edge that comes too close is cut at `z = 256`,
+where the projection is a halving, instead of being dropped.  A machine can
+drive right up to the slit and stay in one piece.
+
+**(7) Hidden lines.**  One compare of two screen columns per wall says
+whether it is seen from outside; an edge is drawn if either of its faces
+is.  The test tables are generated with the catalogue.
+
+**(8) The edge of the sector.**  A fence of posts and a rail, drawn when you
+are within five cells of it.
+
+**Cover is cover.**  Not on the old list.  A map of half-cells says where
+the scenery stands; it stops you, the machines, and shells of both sides.
+
+### The game
+
+**(9) DEFEND.**  Sector four: a beacon in the middle of the field with five
+hull points; the machines go for it rather than for you, and it has to be
+standing when the clock runs out.
+
+**(10) Five machines, five behaviours.**  A Scout circles and fires seldom.
+A Tank closes to three cells and trades.  A Drone never fires: it rams, it
+dies doing it, and nobody is paid.  A Heavy stands off at five cells and
+fires quickly.
+
+**(11) The Dreadnought.**  A turret that follows you whatever the hull is
+doing; a slow heavy shell that takes two hull points and can be driven out
+of; and plate that only gives from behind -- a hit from the front rings and
+does nothing.
+
+**(12) The supply post.**  One hull point, once, in the far half of every
+sector but the first.
+
+**(13) What is shooting at you.**  Enemy shells are solids in their own
+colour, and there is a warning tone while one is in the air.
+
+**(14) Pause and a way out.**  `P` and `ESC`.
+
+**Every sector has its own ground.**  Not on the old list.  Ten pieces of
+cover from ten shapes, placed from the sector number; nine colour themes.
+
+### Presentation
+
+**(15) Mountains, and a sun**, at infinity: a table of heights, and nothing
+but the heading to work out.  About 1.2ms.
+
+**(16) Explosions out of the machine itself.**  Its own edges, thrown
+outward and falling for twelve ticks.
+
+**(17) The engine speaks.**  Pitch eases toward the speed, goes rough on the
+last hull point; a sweep on the scanner.
+
+**(18) The sights say when you are on.**  They change colour and gain four
+corner marks when a machine is lined up and inside the reach of a shell.
+
+**The objective is on the panel**: how many are left, how many seconds, how
+the beacon is doing.
+
+### Packaging
+
+**(19) A disc.**  `make disc` writes `build/steel.dsk` with an AMSDOS header
+and a one-line loader; a test boots a 6128 from it and types `RUN"DISC`.
+
+**(20) The stick.**  Joystick 0 does everything the keys do.
 
 ---
 
-## The game
+## Left
 
-### 9. DEFEND
+In the order I would do them.
 
-Designed, not built.  It wants enemy shells to aim at something other than
-you: a beacon object with its own hull points, and a flag in the machine's AI
-saying what it is hunting.  Perhaps forty lines, and it makes the campaign
-read as four objectives rather than three.
+### 1. See it on a real machine
 
-### 10. Machines that behave differently from each other
+Everything was measured in an emulator that is good but is not a CPC.  Two
+things deserve eyes on hardware, or at least on a second emulator: the
+buffer swap, which is done by writing the CRTC from the interrupt that falls
+inside the flyback, and the keyboard scan, which pokes the PPI and the AY
+while interrupts are running.  Nothing suggests either is wrong.  Neither
+has been seen on glass.
 
-They differ in shape, hull, speed and worth, but all of them turn toward you
-and fire when roughly facing.  The design says a Drone rams and never fires
-and a Scout flanks; neither is true yet.  One byte of behaviour per type in
-`ETYPE`, and three short branches in `ENEMIES`.
+### 2. Turn the machines from the table too
 
-### 11. The Dreadnought should not simply be a big tank
+`SCENE` is 35ms with three machines up and most of that is no longer lines:
+it is the general rotation -- two sixteen-bit multiplies an object, about a
+millisecond -- and then the corners.  Cover gets its rotation from a table
+because it stands on whole cells; machines do not, but their position could
+be split into a cell and a remainder, the cell turned by the table and the
+remainder by one byte multiply.  **Estimate: 2-3ms with three machines in
+view.**  Small, but it is the largest piece of arithmetic left.
 
-It is the ninth sector and the end of the campaign.  A turret that tracks
-independently of the hull, a slower and heavier shell you can see coming and
-drive out of, and hull points that have to be worked at from behind.
+### 3. Clear two spans a row, not one
 
-### 12. The supply post
+Each character row keeps one span.  Two things at opposite sides of the slit
+clear everything between them, and a field of cover does exactly that:
+clearing is 7.8ms in the field scene against 2 on open ground.  A second
+span per row, merged when they touch, would take **an estimated 3ms** off a
+frame that is 42.
 
-In the design, not in the sector: a structure that gives one hull point back,
-once, and is never where you want it.  Cheap to add -- it is a scenery object
-with a proximity test -- and it gives the player a reason to cross open
-ground.
+### 4. Machines that find their way round
 
-### 13. You cannot see what is shooting at you
+A machine that meets cover slides along it one axis at a time and takes a
+side-step when it is stuck.  That is enough to stop them piling up against a
+wall, and not enough to look as if they meant it.  The map of the ground is
+already there to be read; a few bytes of "which way round did I start going"
+per machine would do most of it.
 
-An enemy shell is a single pole and almost invisible until it arrives.  It
-wants a tracer, or a note on the AY when one is in the air, or both.
+### 5. Somewhere to keep a score
 
-### 14. Pause, and a way out
+There is no table of best scores, and nothing is written back to the disc.
+A campaign is twenty minutes; it wants to remember who finished it.
 
-No pause, and no way back to the title short of dying.
+### 6. A tune
 
----
+The AY has an engine, a gun, a warning and a blast, and silence on the
+title.  A short piece for the title and the base, played off the same
+interrupt, with the channel the engine uses left free in the sector.
 
-## Presentation
+### 7. Keys you can choose
 
-### 15. Mountains at infinity
+The stick is done.  Remapping the keys is a screen of its own and a table of
+six bytes; it was left because cursors, space and a stick cover nearly
+everybody.
 
-A silhouette on the horizon costs almost nothing: being at infinity it needs
-no perspective at all, so it is one polyline whose horizontal offset is
-simply the camera heading, wrapped.  It would fix the real problem that an
-empty plain gives you no sense of which way you are facing, and it is the
-single best thing on this list for the money.  A sun or a moon by the same
-trick.
+### 8. A tape, and a 464
 
-### 16. Explosions out of the machine itself
+The disc image wants a disc drive.  The game does not need 128K, or a disc
+once it is loaded, so a tape image with a short loader is all a 464 lacks.
 
-A destroyed machine swells into an octahedron.  It would be better to throw
-its own edges apart -- keep the projected vertices, push them outward a few
-frames.  No new geometry, and it reads as the thing that was there coming to
-pieces.
+### 9. Meeting a machine
 
-### 17. The engine should speak
-
-One tone at one volume while moving.  It should rise with speed, change when
-the hull is hit, and fall away when the sector is cleared.  A scanner sweep
-line, too: it is three lines of code and it makes the panel look alive.
-
-### 18. The sights should tell you something
-
-They flash red when you are hit.  They could also mark when a machine is
-lined up and in range, which is information the player currently has to
-guess at.
-
----
-
-## Packaging
-
-### 19. A disc image
-
-The binary loads at `&4000` and is entered there, which is fine for an
-emulator with a quickloader and no use at all on a real machine.  It wants an
-AMSDOS header and a `.dsk` with a loader.  `rasm` will write a snapshot, but
-the one it produced here crashed the headless loader and so **is not
-verified** -- that needs looking into rather than trusting.
-
-### 20. Joystick, and remappable keys
-
-Cursor keys and space only.  The CPC joystick is the same matrix read, so it
-is a small change and the right one for this kind of game.
+You pass through a machine, and it through you; only a Drone does anything
+about meeting you.  Cover is solid and machines are not, which is
+inconsistent.  It is last because the obvious fix -- make them solid -- has
+a cost in play that wants trying rather than guessing: a Heavy that stands
+off at five cells would also be a wall, in a sector that already has
+walls.
 
 ---
 
 ## Not worth doing
 
-**Double buffering for speed.**  It is already double buffered, and it never
-bought speed -- it buys a stable image.  Measured: clearing a rectangle
-instead of whole rows made the frame 1.8ms *worse*, because the panel spans
-the screen anyway.  Shrinking what is drawn is the only thing that helps.
+**Sorting the display list.**  Lines are ORed in, so order does not show.
 
 **A second reciprocal table for the vertical.**  The y axis is stored five
-thirds larger instead, so one focal length serves both directions, and it
-costs nothing at runtime.  Leave it.
+thirds larger instead, so one focal length serves both directions.
 
 **Pitch.**  The tables do yaw only, and that is deliberate: it is what makes
-a footprint free.  Pitch would break the footprint trick and roughly treble
-the per-vertex cost.  A tank does not need it.  A flying game would -- and
-that is a different engine, not an improvement to this one.
+a footprint free, an upright edge upright, and a hidden wall one compare.
+A tank does not need it.
+
+**More than three machines at once.**  Three close in is 65ms.  The campaign
+varies what they are and what they want instead.

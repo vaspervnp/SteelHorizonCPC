@@ -18,24 +18,45 @@ the next sector alive.
                                               GAME OVER
 ```
 
-One mission is one sector: a bounded plain, its own scatter of cover, its own
-mix of machines, one objective.  Clear it and you fly out with whatever
-salvage you earned.  At the base you spend it.  Then the next sector, which
-is worse.
+One mission is one sector: a fenced plain, its own scatter of cover in its
+own colours, its own mix of machines, one objective.  Clear it and you fly
+out with whatever salvage you earned.  At the base you spend it.  Then the
+next sector, which is worse.
+
+## The ground
+
+A sector is a square of plain inside a fence, under a skyline that tells you
+which way you are facing.  Ten pieces of cover stand on it -- slabs, ramps,
+columns, walls -- placed from the sector's number, so sector five is always
+the same sector five and never looks like sector six.
+
+Cover is cover.  It stops you, it stops the machines, and it stops shells:
+yours and theirs.  A wall between you and a Heavy is worth more than a hull
+point.
 
 ## The machines
 
-| | shape | hull | speed | gun | worth |
-| --- | --- | --- | --- | --- | --- |
-| **Scout** | six-sided column | 1 | fast | rarely fires | 100 |
-| **Tank** | box | 1 | even | steady | 200 |
-| **Drone** | octahedron, afloat | 1 | fast, wandering | none; it rams | 150 |
-| **Heavy** | wide box | 3 | slow | fast | 500 |
-| **Dreadnought** | eight-sided tower | 6 | crawling | heavy | 2000 |
+| | shape | hull | what it does | worth |
+| --- | --- | --- | --- | --- |
+| **Scout** | six-sided column | 1 | fast; circles you, and fires seldom | 100 |
+| **Tank** | box | 1 | closes to three cells, faces you, and trades | 200 |
+| **Drone** | octahedron | 1 | fastest of all; never fires -- it rams | 200 |
+| **Heavy** | wide box | 3 | slow; stands off at five cells and fires quickly | 500 |
+| **Dreadnought** | eight-sided tower with a turret | 6 | see below | 2000 |
 
-A Scout is cheap and quick and will flank you.  A Heavy will stand and trade.
-A Drone does not shoot at all -- it simply comes at you, and it is faster than
-you are until you have bought an engine.  The Dreadnought appears once.
+A Scout comes straight in from a distance and then steers for a point abeam
+of you, which is a circle: it is never where the gun is pointing.  A Drone
+does not shoot at all.  It comes at you, it is faster than you are until you
+have bought an engine, and when it arrives it costs you a hull point and
+itself -- and a Drone that dies on your hull pays nothing.  Shoot it first.
+
+The **Dreadnought** appears once.  Its hull comes round slowly; its turret
+does not, and follows you whatever the hull is doing.  It fires a heavy
+shell: slow enough to see coming and to drive out of, and worth two hull
+points if you do not.  And its plate only gives from behind.  A shell that
+strikes it from the front rings and does nothing, so the last sector is
+spent getting round the back of something that is always turning to face
+you.
 
 ## The objectives
 
@@ -44,10 +65,14 @@ you are until you have bought an engine.  The Dreadnought appears once.
 | **CLEAR** | destroy a given number of machines |
 | **SURVIVE** | stay alive while they keep coming, for a set time |
 | **HUNT** | one marked machine comes out first; kill it and withdraw |
+| **DEFEND** | a beacon in the middle of the field must still be standing when the clock runs out |
 
-A fourth, **DEFEND** -- a beacon that must still be standing at the end --
-is designed but not built: it wants enemy shells to aim at something other
-than you, which the AI does not yet do.
+In a DEFEND sector the machines are not after you.  They go for the beacon,
+which has five hull points and cannot move, and the panel shows how it is
+doing.  You are the only thing in the sector that can stand between.
+
+The panel always says what is still owed: machines left, seconds left, or
+the beacon's state.
 
 ## The campaign
 
@@ -58,12 +83,15 @@ Eight sectors, then the last one.
 | 1 | Approach | CLEAR 3 | Tanks |
 | 2 | Ridge | CLEAR 4 | Tanks and Scouts |
 | 3 | Cauldron | SURVIVE 40s | a steady feed of Tanks |
-| 4 | Beacon Field | CLEAR 5 | Scouts and Drones |
+| 4 | Beacon Field | DEFEND 45s | Scouts and Drones |
 | 5 | Shoal | CLEAR 6 | Drones and Scouts |
 | 6 | Anvil | HUNT | a Heavy, among Tanks |
 | 7 | Long Dark | SURVIVE 55s | Scouts and Drones |
 | 8 | The Wall | CLEAR 6 | Heavies and Tanks |
 | 9 | Steel Horizon | HUNT | the Dreadnought |
+
+Never more than three machines are in the sector at once; when one is
+destroyed the next comes in eight cells away.
 
 ## Salvage and the base
 
@@ -75,18 +103,19 @@ whole economy, and it is enough.
 Between sectors you are at the base.  Repair is free -- the hull comes back
 full.  Upgrades are not.
 
-| line | what it buys | I | II | III |
-| --- | --- | --- | --- | --- |
-| **Armour** | hull points, 2 to start | 3 | 4 | 5 |
-| **Gun** | the wait between shells | fast | faster | no wait worth naming |
-| **Engine** | how quickly you cross a sector, and outrun a Drone | | | |
-| **Scanner** | how far the scanner sees | | | |
-| **Shell** | how far and how fast a shell flies | | | |
+| line | what it buys | to start | I | II | III |
+| --- | --- | --- | --- | --- | --- |
+| **Armour** | hull points | 2 | 3 | 4 | 5 |
+| **Gun** | the wait between shells, in fiftieths | 56 | 40 | 28 | 16 |
+| **Engine** | how quickly you cross a sector, and outrun a Drone | | | | |
+| **Scanner** | how far the scanner sees | | | | |
+| **Shell** | how far a shell flies, in half-cells | 40 | 52 | 64 | 80 |
 
 Each level costs 500, then 1500, then 4000.
 
-There is also a **supply post** standing in most sectors.  Drive into it and
-it gives you one hull point back, once.  It is never where you want it.
+There is also a **supply post** in every sector but the first: a turning
+octahedron somewhere in the far half of the field.  Drive into it and it
+gives you one hull point back, once.  It is never where you want it.
 
 ## The scoring
 
@@ -98,12 +127,25 @@ it gives you one hull point back, once.  It is never where you want it.
 | each second left on a timed sector | 10 |
 | no damage taken at all | 1000 |
 
+## What you are told
+
+The **sights** are white, turn red when something has got through, and
+change colour and gain four corner marks when a machine is lined up and
+inside the reach of your shell.  The **scanner** has a sweep and a dot for
+every machine in range.  The **engine** note rises with your speed and goes
+rough on your last hull point; there is a **warning tone** for as long as an
+enemy shell is in the air, and enemy shells are solid things in their own
+colour that you can watch come in.  A destroyed machine comes apart into its
+own edges.
+
 ## The controls
 
 ```
-    left / right      turn
-    up / down         drive, reverse
+    left / right      turn                    the stick does all of this
+    up / down         drive, reverse          as well, and its button fires
     space             fire
+    P                 pause
+    ESC               give the sector up
 
 At the base, up and down pick a line and fire buys it; the last line is
 LAUNCH, which takes you to the next sector.
@@ -111,49 +153,49 @@ LAUNCH, which takes you to the next sector.
 
 ## What the machine can afford
 
-Measured on a 4MHz CPC in mode 0, over two fixed scenes: **quiet** is the
-opening of sector one before anything has come in, **busy** is three machines
-in view with one of them close.
+Measured on a 4MHz CPC in mode 0, over three fixed scenes: open ground at
+the start of a sector, the middle of the field looking across its cover, and
+three machines in front of the gun with one of them close.
 
-| | quiet | busy |
-| --- | --- | --- |
-| the keys | 294 | 294 |
-| the player | 59 | 59 |
-| the machines, hunting and firing | 220 | 220 |
-| the shells and the sound | 550 | 550 |
-| clearing what was drawn | 13960 | 15778 |
-| the world | 37687 | 132723 |
-| the panel | 12508 | 12954 |
-| waiting for the flyback | 15012 | 16999 |
-| **all of it** | **80415, 12.4 a second** | **179702, 5.6** |
+| microseconds | open ground | the field | three machines |
+| --- | --- | --- | --- |
+| the keys and the stick | 368 | 377 | 368 |
+| the game, every tick of it | 495 | 1061 | 1573 |
+| the mountains and the fence | 1418 | 1442 | 1391 |
+| the world, into a list of lines | 4441 | 19004 | 35498 |
+| clearing what was drawn | 2017 | 7851 | 10466 |
+| drawing the list | 1608 | 10905 | 12576 |
+| sights, panel, scanner | 1675 | 1699 | 2970 |
+| **work in a frame** | **12083** | **42400** | **64903** |
+| **frames a second** | **50** | **23.6** | **15.4** |
 
-The game itself -- three machines hunting, turning, firing, the shells flying
-and striking, the scoring, the sound -- costs about **one millisecond** in
-either scene, because every heading it needs is one read of `RSC` and every
-bearing is the sign of a single byte multiply.  The frame is drawing, and
-nothing else.
+The game itself -- three machines choosing where to go, moving, firing, the
+shells flying and striking, the scoring, the sound -- costs about **half a
+millisecond a tick**, because every heading it needs is one read of
+`RSC` and every bearing is the sign of a single byte multiply.  The frame is
+drawing, and nothing else.
 
-That is what sets the shape of this design, and it sets it twice over.  The
-number of machines *on screen at once* is the only thing the hardware really
-cares about: three of them close in costs more than twice what an empty
-sector costs.  So the campaign varies **what** they are and **what they
-want** rather than simply piling on more of them -- and a sector that sends
-three Scouts to flank you is a harder sector than one that parks three
-Heavies in front of the gun, in the one way that matters to a Z80.
+Two things follow from that, and they set the shape of the design.
 
-Two decisions got the quiet frame from 9.7 frames a second to 12.4.
+**The game does not run at the speed of the picture.**  It runs on a clock:
+fifty ticks a second, counted by the interrupt, and each frame plays as many
+ticks as the frame before it took to draw.  A shell crosses the plain in the
+same time on open ground at fifty frames a second as it does at fifteen with
+three machines up.  So what the hardware limits is how *smooth* a fight
+looks, and never how *fast* it is -- and a tick being cheap is what makes
+that affordable: at fifteen frames a second there are three or four ticks in
+a frame, and together they cost a millisecond and a half.
 
-The first is the **viewport**.  You are looking out of a tank, through a slit
-96 by 120 -- three fifths of the screen each way, a little over a third of
-its area.  Everything round it is hull, drawn once into each of the two
-buffers when a sector begins and never touched again.  So the frame clears a
-third of what it used to and draws a third of the pixels, and the game looks
-more like itself for it.
+**The number of machines on screen at once is the only thing the hardware
+really cares about.**  Three of them close in costs five times what an empty
+plain costs.  So the campaign varies **what** they are and **what they
+want** rather than piling on more of them: there are never more than three,
+and a sector that sends Scouts round you while Drones come straight in is a
+harder sector than one that parks three Heavies in front of the gun, in the
+one way that matters to a Z80.
 
-The second is **culling before rotating, not after**.  A box test on the
-distance costs twenty microseconds; the rotation costs a thousand.  Most of a
-sector is out of sight most of the time, and the old code was paying full
-price to find that out.
-
-Neither helps much when the machines are close, which is the work still to
-do.
+The **viewport** is the other half of it.  You are looking out of a tank,
+through a slit 96 by 120 -- three fifths of the screen each way, a little
+over a third of its area.  Everything round it is hull, drawn once into each
+of the two buffers when a sector begins and never touched again.  The game
+looks more like itself for it, and draws a third of the pixels.

@@ -190,8 +190,17 @@ UN255
 ; Each coordinate is two multiplies accumulated at 24 bits and shifted ONCE.
 ; Shifting the two products separately costs two units of depth, and two units
 ; of depth is a pixel when the thing is close.
+;
+; It comes in two halves, the depth first: half of what is in range is behind
+; the camera, and a thing that is behind does not need to know how far to the
+; side it is.  ROTSET then ROTZ, and ROTX only for what survives.
 ; ---------------------------------------------------------------------------
 ROTXZ
+    call ROTSET
+    call ROTZ
+    jp ROTX
+
+ROTSET                      ; DE = dx, BC = dz, A = heading
     add a,a
     add a,a
     ld l,a
@@ -199,22 +208,9 @@ ROTXZ
     ld (v3sc),hl
     ld (v3dx),de
     ld (v3dz),bc
-    ; ox = dx*cos - dz*sin
-    call MULW
-    ld (v3acc),hl
-    ld a,c
-    ld (v3acc+2),a
-    ld hl,(v3sc)
-    inc l
-    inc l
-    ld de,(v3dz)
-    call MULW
-    call NEG24
-    call ACCADD
-    call ACCRS8
-    call UN255
-    ld (v3ox),hl
-    ; oz = dx*sin + dz*cos
+    ret
+
+ROTZ                        ; oz = dx*sin + dz*cos, and left in HL
     ld hl,(v3sc)
     inc l
     inc l
@@ -230,6 +226,25 @@ ROTXZ
     call ACCRS8
     call UN255
     ld (v3oz),hl
+    ret
+
+ROTX                        ; ox = dx*cos - dz*sin, and left in HL
+    ld hl,(v3sc)
+    ld de,(v3dx)
+    call MULW
+    ld (v3acc),hl
+    ld a,c
+    ld (v3acc+2),a
+    ld hl,(v3sc)
+    inc l
+    inc l
+    ld de,(v3dz)
+    call MULW
+    call NEG24
+    call ACCADD
+    call ACCRS8
+    call UN255
+    ld (v3ox),hl
     ret
 
 ; ---------------------------------------------------------------------------
@@ -429,49 +444,115 @@ PROJN
     ld a,(v3k)
     add a,c
     ld (v3s),a              ; the shift the table asks for, plus the one we did
+; fall through
+
+; PROJSH -- make the shift in A the one PROJM will do.  The shifts are
+; unrolled and entered part way down, so the count becomes a jump and not a
+; loop: what is stored is how far into the run of eight to land.
+PROJSH
+    neg
+    add a,16                ; eight shifts in the run, and eight are free:
+    add a,a                 ; dropping the low byte of the product is a shift
+    add a,a                 ; by eight that costs nothing.  Four bytes each.
+    ld (pmsh),a
     ret
 
-; the coordinate half: one multiply, one shift
-PROJM
+; ---------------------------------------------------------------------------
+; PROJM -- the coordinate half: one multiply, one shift.
+;   in   DE = the coordinate, signed; (v3f) and the shift as PROJZ left them
+;   out  HL = round(x*(256+f) >> s), signed
+;
+; What it computes is floor((x*(256+f) + half) / 2^s) for a signed x, and it
+; does so on the magnitude, in sixteen bits:
+;
+;   The shift is never less than nine, so the low byte of the 24-bit product
+;   is dropped before anything else is done.  Rounding after dropping it is
+;   exactly rounding before -- the half is a multiple of 256 and the dropped
+;   byte is less than 256, so it can never carry the sum over a multiple of
+;   2^s -- and it turns a 24-bit constant out of a table into the carry of
+;   the last shift.
+;
+;   A negative x is done as its magnitude, rounded half DOWN instead of half
+;   up, which is the same answer floor gives: take one off the magnitude
+;   before the shift.  With the low byte gone, that is a borrow only when the
+;   byte that was dropped was zero.
+; ---------------------------------------------------------------------------
+    macro PROJMAG           ; DE = |x| -> HL = |x| + ((|x|*f) >> 8), A = low byte
     ld (v3xx),de
     ld a,(v3f)
-    call MULS               ; C:HL = x*f
-    ld (v3acc),hl
-    ld a,c
-    ld (v3acc+2),a
-    ld hl,(v3acc+1)
-    ld a,(v3xx)
+    ld c,a
+    ld b,e
+    QMUL8                   ; HL = low byte of x times f
+    ld a,(v3xx+1)
+    or a
+    jr z,@pm1               ; nothing in the high byte: one multiply will do
+    push hl
+    ld b,a
+    QMUL8                   ; HL = high byte of x times f
+    pop de                  ; D,E = the low product
+    ld a,d
     add a,l
     ld l,a
-    ld a,(v3xx+1)
-    adc a,h
-    ld h,a
-    ld (v3acc+1),hl         ; plus x<<8, and the mantissa's leading one is paid
-    ld a,(v3s)              ; round to nearest: add 1<<(s-1)
-    ld l,a
-    ld h,0
-    add hl,hl
-    ld e,a
-    ld d,0
-    add hl,de               ; three bytes an entry
-    ld de,RND
+    jr nc,@pm2
+    inc h
+@pm2
+    ld a,e                  ; the byte being dropped
+    ld de,(v3xx)
     add hl,de
-    ld e,(hl)
-    inc hl
-    ld d,(hl)
-    inc hl
-    ld c,(hl)
-    ex de,hl
-    call ACCADD
-    ld hl,(v3acc+1)         ; the shift is never less than eight, so drop a byte
-    ld a,(v3s)
-    sub 8
-    ret z
-PROJR
-    sra h
+    jr @pm3
+@pm1
+    ld a,l
+    ld l,h
+    ld h,0
+    ld de,(v3xx)
+    add hl,de
+@pm3
+    mend
+
+PROJM
+    bit 7,d
+    jp nz,PROJMN
+    PROJMAG
+pmsh equ $+1
+    jr PMSH0                ; into the run, as far down as the shift says
+PMSH0
+    repeat 8
+    srl h
     rr l
-    dec a
-    jr nz,PROJR
+    rend
+    ret nc                  ; the last bit out is the half: round on it
+    inc hl
+    ret
+PROJMN
+    xor a
+    sub e
+    ld e,a
+    sbc a,a
+    sub d
+    ld d,a                  ; DE = -x
+    PROJMAG
+    or a
+    jr nz,PMN1
+    dec hl                  ; half rounds down on this side of nought
+PMN1
+    ld a,(pmsh)
+    ld (pmshn),a
+pmshn equ $+1
+    jr PMSHN0
+PMSHN0
+    repeat 8
+    srl h
+    rr l
+    rend
+    jr nc,PMN2
+    inc hl
+PMN2
+    xor a
+    sub l
+    ld l,a
+    sbc a,a
+    sub h
+    ld h,a
     ret
 
 ; ---------------------------------------------------------------------------
@@ -482,10 +563,7 @@ PROJR
     assert RSC2 == RSC1 + 256
 
 ; --- scratch ---------------------------------------------------------------
-v3m     defb 0
 v3neg   defb 0
-v3t     defw 0
-v3p     defw 0
 v3acc   defb 0,0,0
 v3sc    defw 0
 v3dx    defw 0

@@ -151,15 +151,6 @@ def gen_norm():
     return [max(h.bit_length() - 1, 0) for h in range(256)]
 
 
-def gen_round():
-    """RND[s] = 1 << (s-1), three bytes, so a shift can round to nearest."""
-    out = []
-    for s in range(32):
-        v = 0 if s == 0 else (1 << (s - 1))
-        out += [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF]
-    return out
-
-
 def gen_qsq():
     lo, hi = [], []
     for n in range(512):
@@ -169,36 +160,131 @@ def gen_qsq():
     return lo, hi
 
 
+CORNSZ = 16                     # one corner record in the renderer's scratch
+AXIS = 8                        # the slot the middle of the footprint uses
+FVIS_AT = 80                    # where the face flags sit in the vertex page
+ALWAYS = 15                     # the face that is never hidden
+
+
+def _foot_unit(p):
+    """The footprint of a primitive at heading 0, in half-cells."""
+    if p.foot == "quad":
+        return [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)]
+    n = int(p.foot[4:])
+    out = []
+    for ph in prims.ngon_phase(n):
+        u = 2.0 * math.pi * ph / ANG
+        out.append((math.sin(u), math.cos(u)))
+    return out
+
+
+def face_tests(p):
+    """How to tell, per face, whether it is turned towards the camera.
+
+    The camera only yaws, so a vertical edge stays vertical on the screen and
+    a face is seen from outside exactly when two of its corners appear in a
+    known order, left to right: one sixteen-bit compare of two screen columns
+    that were worked out anyway.  A flat face is seen from above or below,
+    which is the sign of one height.  Each test is two bytes:
+
+        (i, j)       corner records: seen when column(i) < column(j)
+        (#FF, h)     faces up, at height h: seen when the camera is above it
+        (#FE, h)     faces down: seen when the camera is below it
+
+    A sloping face is treated as the wall it stands on, which is wrong only
+    for a camera above the slope and inside the footprint.
+    """
+    foot = _foot_unit(p)
+
+    def pt(v):
+        corner, y = p.verts[v]
+        fx, fz = (0.0, 0.0) if corner == -1 else foot[corner]
+        return (fx, float(y), fz)
+
+    cen = [sum(pt(v)[k] for v in range(len(p.verts))) / len(p.verts)
+           for k in range(3)]
+    out = []
+    for face in p.faces:
+        a, b, c = pt(face[0]), pt(face[1]), pt(face[2])
+        e1 = [b[k] - a[k] for k in range(3)]
+        e2 = [c[k] - a[k] for k in range(3)]
+        n = [e1[1] * e2[2] - e1[2] * e2[1],
+             e1[2] * e2[0] - e1[0] * e2[2],
+             e1[0] * e2[1] - e1[1] * e2[0]]
+        fc = [sum(pt(v)[k] for v in face) / len(face) for k in range(3)]
+        if sum(n[k] * (fc[k] - cen[k]) for k in range(3)) < 0:
+            n = [-x for x in n]                 # outward, whatever the winding
+        if abs(n[0]) < 1e-9 and abs(n[2]) < 1e-9:
+            h = p.verts[face[0]][1]
+            out.append((0xFF if n[1] > 0 else 0xFE, h * 2))
+            continue
+        ln = math.hypot(n[0], n[2])
+        vx, vz = -n[0] / ln, -n[2] / ln         # the way a viewer looks at it
+        rx, rz = vz, -vx                        # and that viewer's right
+        corners = sorted(set(p.verts[v][0] for v in face if p.verts[v][0] >= 0))
+        best = None
+        for i in corners:
+            for j in corners:
+                d = (foot[j][0] - foot[i][0]) * rx + (foot[j][1] - foot[i][1]) * rz
+                if best is None or d > best[0]:
+                    best = (d, i, j)
+        assert best[0] > 1e-6, (p.name, face)
+        out.append((best[1] * CORNSZ, best[2] * CORNSZ))
+    return out
+
+
+def edge_faces(p):
+    """The two faces that meet at each edge, as offsets into the vertex page."""
+    if len(p.faces) < 4:                        # a panel has no inside
+        return [(FVIS_AT + ALWAYS, FVIS_AT + ALWAYS)] * len(p.edges)
+    out = []
+    for a, b in p.edges:
+        own = []
+        for fi, face in enumerate(p.faces):
+            n = len(face)
+            if any({face[k], face[(k + 1) % n]} == {a, b} for k in range(n)):
+                own.append(fi)
+        assert len(own) == 2, (p.name, (a, b), own)
+        out.append((FVIS_AT + own[0], FVIS_AT + own[1]))
+    return out
+
+
 def gen_prims(f):
     f.write("\n; ---- the primitives ------------------------------------------\n")
-    f.write("; Each one: a vertex list (corner, height), an edge list and a\n")
-    f.write("; face list.  `corner` indexes the footprint the table above\n")
-    f.write("; builds; #FF means the axis, the middle of the footprint.\n")
-    f.write("; `height` is in half-cells and no heading ever changes it.\n\n")
-    foots = {}
+    f.write("; Each one: a vertex list, an edge list and a list of face tests.\n")
+    f.write("; A vertex is (corner record, height): the offset of the corner's\n")
+    f.write("; record in the renderer's scratch -- %d is the axis, the middle of\n" % (AXIS * CORNSZ))
+    f.write("; the footprint -- and twice the height in half-cells, which is the\n")
+    f.write("; offset into the three heights the renderer works out.\n")
+    f.write("; An edge is (vertex, vertex, face, face): the faces are offsets\n")
+    f.write("; into the vertex page, and the edge is drawn if either is seen.\n\n")
     for i, p in enumerate(prims.PRIMS):
         f.write("P_%-8s equ %d\n" % (p.name, i))
-    f.write("\nNPRIM       equ %d\n\n" % len(prims.PRIMS))
+    f.write("\nNPRIM       equ %d\n" % len(prims.PRIMS))
+    f.write("V3D_CORNSZ  equ %d\n" % CORNSZ)
+    f.write("V3D_AXIS    equ %d\n" % (AXIS * CORNSZ))
+    f.write("V3D_FVIS    equ %d\n" % FVIS_AT)
+    f.write("V3D_ALWAYS  equ %d\n\n" % (FVIS_AT + ALWAYS))
     for p in prims.PRIMS:
         n = p.name
         vs = []
         for corner, y in p.verts:
-            vs += [corner & 0xFF, y & 0xFF]
+            vs += [(AXIS if corner == -1 else corner) * CORNSZ, y * 2]
         bytes_(f, "PV_%s" % n, vs, 16,
-               "%s: %d vertices, (corner, height)" % (n, len(p.verts)))
+               "%s: %d vertices, (corner record, height)" % (n, len(p.verts)))
         es = []
-        for a, b in p.edges:
-            es += [a, b]
+        for (a, b), (f1, f2) in zip(p.edges, edge_faces(p)):
+            es += [a, b, f1, f2]
         bytes_(f, "PE_%s" % n, es + [0xFF], 16,
-               "%s: %d edges, #FF ends the list" % (n, len(p.edges)))
-        if p.faces:
-            fs = []
-            for face in p.faces:
-                fs += [len(face)] + list(face)
-            bytes_(f, "PF_%s" % n, fs + [0], 16,
-                   "%s: %d faces, count then vertices, 0 ends" % (n, len(p.faces)))
+               "%s: %d edges, (vertex, vertex, face, face), #FF ends"
+               % (n, len(p.edges)))
+        ts = []
+        if len(p.faces) >= 4:
+            for a, b in face_tests(p):
+                ts += [a, b]
+        bytes_(f, "PT_%s" % n, ts + [0xFD], 16,
+               "%s: %d face tests, #FD ends" % (n, len(ts) // 2))
         f.write("\n")
-        foots[n] = p.foot
     # the footprint of each primitive, and the phases of the n-gon ones
     kinds, phases, order = [], [], []
     for p in prims.PRIMS:
@@ -219,17 +305,17 @@ def gen_prims(f):
     for p in prims.PRIMS:
         f.write("PVN_%-8s equ %d\n" % (p.name, len(p.verts)))
     f.write("\n")
-    tbl = []
-    for p in prims.PRIMS:
-        tbl.append("PV_%s" % p.name)
     bytes_(f, "PVNTAB", [len(p.verts) for p in prims.PRIMS], 16,
            "how many vertices each primitive has")
     f.write("PVTAB\n")
-    for t in tbl:
-        f.write("    defw %s\n" % t)
+    for p in prims.PRIMS:
+        f.write("    defw PV_%s\n" % p.name)
     f.write("PETAB\n")
     for p in prims.PRIMS:
         f.write("    defw PE_%s\n" % p.name)
+    f.write("PTTAB\n")
+    for p in prims.PRIMS:
+        f.write("    defw PT_%s\n" % p.name)
 
 
 def main():
@@ -282,8 +368,6 @@ def main():
         f.write("\n    align 256\n")
         bytes_(f, "RCPS", rs, 16,
                "and its shift; add NRM's back: sx = CX + ((x*(256+f))>>s)")
-        bytes_(f, "RND", gen_round(), 12,
-               "1<<(s-1) as 24 bits, so a shift right by s can round")
         f.write("\n    align 256\n")
         bytes_(f, "QSQL", ql, 16, "quarter squares n*n/4, low byte")
         f.write("\n    align 256\n")
@@ -292,7 +376,7 @@ def main():
     size = os.path.getsize(out)
     print("src/gen_tab3d.inc written, %d lines" % sum(1 for _ in open(out)))
     tables = [("SC", 256), ("RSC", 2048), ("NRM", 256), ("RCPF", 256),
-              ("RCPS", 256), ("RND", 96), ("QSQL", 512), ("QSQH", 512)]
+              ("RCPS", 256), ("QSQL", 512), ("QSQH", 512)]
     tot = sum(s for _, s in tables)
     for n, s in tables:
         print("  %-6s %5d B" % (n, s))

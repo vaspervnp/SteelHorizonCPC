@@ -2,16 +2,37 @@
 ; tank.asm -- a 3D tank battle on an Amstrad CPC, out of the tables in
 ; src/gen_tab3d.inc.  Mode 0, 160x200, two screens, no firmware.
 ;
-;   cursor left/right   turn
-;   cursor up/down      drive
-;   space               fire
+;   cursor keys or the stick    turn, drive
+;   space or fire               fire
+;   P                           pause
+;   ESC                         give the sector up
 ;
 ; Everything the game needs of trigonometry it takes from RSC: the tank's
 ; own step, the shells' flight, the enemies' heading -- all of them are one
 ; entry of the same table, read at a heading and added.
+;
+; The game runs on a clock, not on the frame.  The gate array's interrupt
+; counts fiftieths of a second; however long a frame took to draw, that many
+; ticks of the game are played before the next one is drawn.  A tick is
+; cheap -- a few hundred microseconds -- so a slow frame costs smoothness and
+; never speed: a shell crosses the plain in the same time whether there is
+; one machine in front of you or three.
+;
+; And a frame is not held to a whole number of the display's frames.  Its
+; picture is worked out as a list of lines while the last one is still
+; waiting to be shown, and only the drawing waits for the buffer.
 ; ---------------------------------------------------------------------------
 
-    org #4000
+    include "ram.asm"
+
+NENEMY  equ 3
+NSHOT   equ 4               ; shells in the air at once, yours and theirs
+ARENA   equ 3840            ; how far from the middle anything may drive
+FENCE   equ 4096            ; and where the fence stands
+TURNT   equ 3               ; ticks to a step of heading: a turn in 3.8 seconds
+
+    org #2000
+LOADADR
     jp START
 
     include "vec3d.asm"
@@ -21,14 +42,11 @@
     include "text.asm"
     include "cockpit.asm"
     include "flow.asm"
-
-NENEMY  equ 3
-NSHOT   equ 3
-ENEMY0  equ ENEMYDAT        ; tied to the data itself, so the two cannot drift
-SHOT0   equ SHOTDAT
-ARENA   equ 4096            ; the battlefield is sixteen cells each way
-SHOTLIFE equ 26
-EFIRERNG equ 5120
+    include "world.asm"
+    include "enemy.asm"
+    include "shots.asm"
+    include "hud.asm"
+    include "sound.asm"
 
 PALETTE
     defb #14                ; 0  black
@@ -101,13 +119,13 @@ SM2
     ld a,(smneg)
     or a
     ret z
-    ld a,l
-    cpl
+NEG16
+    xor a
+    sub l
     ld l,a
-    ld a,h
-    cpl
+    sbc a,a
+    sub h
     ld h,a
-    inc hl
     ret
 
 ; ---------------------------------------------------------------------------
@@ -117,13 +135,13 @@ SM2
 ;
 ; The sign of the cross product of the forward vector with the target says
 ; which side the target is on.  Both are squeezed into bytes first, because
-; only the sign matters and a byte multiply is a table lookup.
+; only the sign matters and a byte multiply is a table lookup.  Dead astern
+; has no side, so the dot product is looked at too: a target behind turns
+; the same way as one a hair to the right.
 ; ---------------------------------------------------------------------------
 BEARING
     ld b,1
-    push af
     call VEC                ; the forward vector of that heading
-    pop af
     ld hl,(adx)
     ld de,(adz)
 BRSH                        ; squeeze both down until each fits a signed byte
@@ -151,7 +169,9 @@ BRSHO
     ld hl,(vdx)
     sra h
     rr l                    ; RSC page one reaches 128, which a byte cannot
-    ld b,l
+    ld a,l
+    ld (afx),a
+    ld b,a
     ld a,(abz)
     ld c,a
     call SMUL8
@@ -159,7 +179,9 @@ BRSHO
     ld hl,(vdz)
     sra h
     rr l
-    ld b,l
+    ld a,l
+    ld (afz),a
+    ld b,a
     ld a,(abx)
     ld c,a
     call SMUL8
@@ -169,15 +191,34 @@ BRSHO
     sbc hl,de               ; the cross product of forward with the target
     ld a,h
     or l
-    ret z
+    jr z,BRDOT
     bit 7,h
     ld a,1
     ret z
     ld a,#FF
     ret
+BRDOT                       ; dead ahead, or dead astern?
+    ld a,(afx)
+    ld b,a
+    ld a,(abx)
+    ld c,a
+    call SMUL8
+    push hl
+    ld a,(afz)
+    ld b,a
+    ld a,(abz)
+    ld c,a
+    call SMUL8
+    pop de
+    add hl,de
+    bit 7,h
+    ld a,0
+    ret z
+    inc a
+    ret
 
 ; ---------------------------------------------------------------------------
-; RND -- a sixteen bit shift register, good enough to scatter tanks with.
+; RAND -- a sixteen bit shift register, good enough to scatter tanks with.
 ; ---------------------------------------------------------------------------
 RAND
     ld hl,(seed)
@@ -199,18 +240,15 @@ RAND
     ret
 
 ; ---------------------------------------------------------------------------
-; PLOT -- one pixel, for the sights and the scanner.
+; PLOT -- one pixel, for the panel and the scanner.
 ;   in   B = x, C = y, A = pen mask
+; UNPLOT puts the same pixel back to black.
 ; ---------------------------------------------------------------------------
-PLOT
-    ld (plpen),a
+PLADDR                      ; B = x, C = y -> HL = the byte, A = which half
     ld l,c
-    ld h,0
-    add hl,hl
-    ld de,ROWTAB
-    add hl,de
+    ld h,ROWL/256
     ld a,(hl)
-    inc hl
+    inc h
     ld h,(hl)
     ld l,a
     ld a,(lbase)
@@ -221,141 +259,183 @@ PLOT
     ld e,a
     ld d,0
     ld a,#AA
-    jr nc,PLP1
+    jr nc,PLA1
     ld a,#55
-PLP1
+PLA1
     add hl,de
+    ret
+
+PLOT
+    ld (plpen),a
+    call PLADDR
 plpen equ $+1
     and 0
     or (hl)
     ld (hl),a
     ret
 
+UNPLOT
+    call PLADDR
+    cpl
+    and (hl)
+    ld (hl),a
+    ret
+
 ; ---------------------------------------------------------------------------
-; The player
+; INPUT -- the keys and the stick, folded into one byte, a bit a control.
+; The stick is one more row of the same matrix, already in this order.
+; ---------------------------------------------------------------------------
+I_UP    equ 0
+I_DOWN  equ 1
+I_LEFT  equ 2
+I_RIGHT equ 3
+I_FIRE  equ 4
+I_PAUSE equ 5
+I_QUIT  equ 6
+
+INPUT
+    call KEYSCAN
+    ld a,(KEYS+9)
+    cpl
+    and %00011111
+    ld c,a
+    ld a,(KEYS+0)
+    bit 0,a
+    jr nz,IN1
+    set I_UP,c
+IN1
+    bit 2,a
+    jr nz,IN2
+    set I_DOWN,c
+IN2
+    bit 1,a
+    jr nz,IN3
+    set I_RIGHT,c
+IN3
+    ld a,(KEYS+1)
+    bit 0,a
+    jr nz,IN4
+    set I_LEFT,c
+IN4
+    ld a,(KEYS+5)
+    bit 7,a
+    jr nz,IN5
+    set I_FIRE,c
+IN5
+    ld a,(KEYS+3)
+    bit 3,a
+    jr nz,IN6
+    set I_PAUSE,c
+IN6
+    ld a,(KEYS+8)
+    bit 2,a
+    jr nz,IN7
+    set I_QUIT,c
+IN7
+    ld a,c
+    ld (inp),a
+    ret
+
+; ---------------------------------------------------------------------------
+; The player, one tick of him.
 ; ---------------------------------------------------------------------------
 PLAYER
-    ld a,(pcool)
+    ld hl,pcool
+    ld a,(hl)
     or a
     jr z,PL0
-    dec a
-    ld (pcool),a
+    dec (hl)
 PL0
-    ld a,(KEYS+1)
-    bit 0,a                 ; cursor left
-    jr nz,PL1
-    ld a,(camyaw)
-    dec a
-    and 63
-    ld (camyaw),a
-    ld (mcam),a
-PL1
-    ld a,(KEYS+0)
-    bit 1,a                 ; cursor right
+    ld hl,pflash
+    ld a,(hl)
+    or a
+    jr z,PL00
+    dec (hl)
+PL00
+    ; --- turning: a step of heading every few ticks, the first at once ---
+    ld a,(inp)
+    and %00001100
+    jr z,PLT0
+    cp %00001100
+    jr z,PLT0               ; both at once is neither
+    ld hl,pturn
+    dec (hl)
     jr nz,PL2
+    ld (hl),TURNT
+    bit I_LEFT,a
     ld a,(camyaw)
+    jr z,PLT1
+    dec a
+    dec a
+PLT1
     inc a
     and 63
     ld (camyaw),a
     ld (mcam),a
-PL2
-    ld a,(KEYS+0)
-    bit 0,a                 ; cursor up
-    jr nz,PL3
-    xor a
-    call PDRIVE
-PL3
-    ld a,(KEYS+0)
-    bit 2,a                 ; cursor down
-    jr nz,PL4
+    jr PL2
+PLT0
     ld a,1
-    call PDRIVE
-PL4
-    ld a,(KEYS+5)
-    bit 7,a                 ; space
-    ret nz
-    jp FIRE
-
-PDRIVE                      ; A nonzero to reverse
-    ld (pback),a
+    ld (pturn),a
+PL2
+    ; --- driving ---
+    xor a
+    ld (pmove),a
+    ld a,(inp)
+    and %00000011
+    jr z,PL4
+    cp %00000011
+    jr z,PL4
+    ld (pmove),a
     ld a,(camyaw)
     ld hl,ppage
     ld b,(hl)
     call VEC
     ld hl,(vdx)
-    sra h
-    rr l                    ; a quarter of a cell a frame
+    call SAR3               ; an eighth of the radius a tick
     ld (vdx),hl
     ld hl,(vdz)
-    sra h
-    rr l
+    call SAR3
     ld (vdz),hl
-    ld a,(pback)
-    or a
-    jr z,PD1
+    ld a,(pmove)
+    bit I_DOWN,a
+    jr z,PL3
     ld hl,(vdx)
     call NEG16
     ld (vdx),hl
     ld hl,(vdz)
     call NEG16
     ld (vdz),hl
-PD1
-    ld a,7
-    ld (seng),a         ; the engine only speaks while you are moving
+PL3
+    ; each axis on its own, so a wall met at an angle is slid along
     ld hl,(camx)
     ld de,(vdx)
     add hl,de
-    call CLAMP
+    ld de,(camz)
+    call FREEAT
+    jr nz,PL31
     ld (camx),hl
+PL31
     ld hl,(camz)
     ld de,(vdz)
     add hl,de
-    call CLAMP
-    ld (camz),hl
-    ret
+    ex de,hl
+    ld hl,(camx)
+    call FREEAT
+    jr nz,PL4
+    ld (camz),de
+PL4
+    ld a,(inp)
+    bit I_FIRE,a
+    ret z
+; fall through
 
-NEG16
-    ld a,l
-    cpl
-    ld l,a
-    ld a,h
-    cpl
-    ld h,a
-    inc hl
-    ret
-
-CLAMP                       ; keep HL inside the battlefield
-    bit 7,h                 ; sbc compares unsigned, so sort out the sign first
-    jr nz,CLNEG
-    ld de,ARENA
-    push hl
-    or a
-    sbc hl,de
-    pop hl
-    ret c
-    ld hl,ARENA
-    ret
-CLNEG
-    push hl
-    call ABSHL
-    ld de,ARENA
-    or a
-    sbc hl,de
-    pop hl
-    ret c
-    ld hl,-ARENA
-    ret
-
-; ---------------------------------------------------------------------------
-; Shells
-; ---------------------------------------------------------------------------
 FIRE
     ld a,(pcool)
     or a
     ret nz
     ld a,(pgun)
     ld (pcool),a
-    ld a,3
+    ld a,4
     ld (sfire),a
     ld hl,(camx)
     ld (fx),hl
@@ -363,844 +443,91 @@ FIRE
     ld (fz),hl
     ld a,(camyaw)
     ld (fyaw),a
-    ld a,K_SHOT
+    ld a,(pshell)
+    ld (flife),a
+    xor a                   ; S_MINE
     ld (fkind),a
     jp SPAWNSHOT
 
-SPAWNSHOT                   ; from (fx),(fz),(fyaw),(fkind)
-    ld ix,SHOT0
-    ld b,NSHOT
-    ld hl,slife
-SS1
-    ld a,(hl)
-    or a
-    jr z,SS2
-    inc hl
-    ld de,OBJSZ
-    add ix,de
-    djnz SS1
-    ret                     ; no room; the shot is simply not fired
-SS2
-    ld a,(pshell)
-    ld (hl),a
-    ld a,P_POLE
-    ld (ix+0),a
-    ld a,(fkind)
-    ld (ix+1),a
-    ld hl,(fx)
-    ld (ix+2),l
-    ld (ix+3),h
-    ld hl,(fz)
-    ld (ix+4),l
-    ld (ix+5),h
-    ld a,(fyaw)
-    ld (ix+6),a
-    ret
-
-SHOTS
-    ld ix,SHOT0
-    ld b,NSHOT
-    ld hl,slife
-SH1
-    push bc
-    push hl
-    ld a,(hl)
-    or a
-    jr z,SH9
-    dec a
-    ld (hl),a
-    jr nz,SH2
-    ld (ix+0),#FF           ; spent
-    jr SH9
-SH2
-    ld a,(ix+6)
-    ld b,2                  ; one cell a frame: fast, but not so fast that it
-    call VEC                ; can step clean over a tank between two frames
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld de,(vdx)
-    add hl,de
-    ld (ix+2),l
-    ld (ix+3),h
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld de,(vdz)
-    add hl,de
-    ld (ix+4),l
-    ld (ix+5),h
-    call HITTEST
-    ld a,(ix+0)
-    inc a
-    jr nz,SH9
-    pop hl
-    ld (hl),0               ; it struck something; free the slot at once
-    push hl
-SH9
-    pop hl
-    inc hl
-    pop bc
-    ld de,OBJSZ
-    add ix,de
-    djnz SH1
-    ret
-
-HITTEST                     ; IX = the shell
-    ld a,(ix+1)
-    cp K_SHOT
-    jr z,HITE
-    ; an enemy shell, looking for the player
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld de,(camx)
-    or a
-    sbc hl,de
-    call ABSHL
-    ld de,300
-    or a
-    sbc hl,de
-    ret nc
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld de,(camz)
-    or a
-    sbc hl,de
-    call ABSHL
-    ld de,300
-    or a
-    sbc hl,de
-    ret nc
-    ld (ix+0),#FF
-    jp PHIT
-HITE
-    ld iy,ENEMY0
-    ld b,NENEMY
-    ld hl,ealive
-    xor a
-    ld (hidx),a
-HE1
-    ld a,(hl)
-    dec a
-    jr nz,HE9               ; only a tank still driving can be struck
-    push bc
-    push hl
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld e,(iy+2)
-    ld d,(iy+3)
-    or a
-    sbc hl,de
-    call ABSHL
-    ld de,384
-    or a
-    sbc hl,de
-    jr nc,HE8
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld e,(iy+4)
-    ld d,(iy+5)
-    or a
-    sbc hl,de
-    call ABSHL
-    ld de,384
-    or a
-    sbc hl,de
-    jr nc,HE8
-    pop hl
-    pop bc
-    jp BLOWUP
-HE8
-    pop hl
-    pop bc
-HE9
-    ld a,(hidx)
-    inc a
-    ld (hidx),a
-    inc hl
-    ld de,OBJSZ
-    add iy,de
-    djnz HE1
-    ret
-
-BLOWUP                      ; IY = the tank, HL -> its alive byte, IX = the shell
-    ld (ix+0),#FF           ; the shell is spent either way
-    ld a,3
-    ld (sboom),a
-    ld a,(hidx)
-    ld e,a
-    ld d,0
-    push hl
-    ld hl,ehull
-    add hl,de
-    dec (hl)
-    ld a,(hl)
-    pop hl
-    or a
-    ret nz                  ; it stood up to it
-    ld (hl),2               ; it did not
-    push hl
-    ld de,eblast-ealive
-    add hl,de
-    ld (hl),7
-    pop hl
-    ld a,P_OCTA
-    ld (iy+0),a
-    ld (iy+7),1
-    ld (iy+8),1
-    ld (iy+9),1
-    ld a,9
-    ld (iy+10),a
-    ld (iy+11),2
-    ld a,7
-    ld (sboom),a
-    ld a,(objk)
-    inc a
-    ld (objk),a
-    ld a,(hidx)             ; was that the one they marked?
-    ld c,a
-    ld a,(ehuntslot)
-    cp c
-    jr nz,BU1
-    ld a,(ehunt)
-    or a
-    jr z,BU1
-    ld a,2
-    ld (ehunt),a
-BU1
-    ld a,(hidx)             ; and what it was worth
-    ld e,a
-    ld d,0
-    ld hl,ework
-    add hl,de
-    ld d,(hl)
-    ld e,0
-    jp ADDSCORE
-
-PHIT                        ; the player has been struck
-    xor a
-    ld (pclean),a
-    ld a,(plives)
-    or a
-    ret z
-    dec a
-    ld (plives),a
-    ld a,10
-    ld (pflash),a
-    ld a,7
-    ld (sboom),a
-    ret
-
-; ---------------------------------------------------------------------------
-; The enemy tanks
-; ---------------------------------------------------------------------------
-ENEMIES
-    ld ix,ENEMY0
-    ld b,NENEMY
-    ld hl,ealive
-    xor a
-    ld (eidx),a
-EN1
-    push bc
-    push hl
-    ld a,(hl)
-    or a
-    jp z,ENDEAD
-    cp 2
-    jp z,ENBLAST
-    ; --- the way to the player ---
-    ld hl,(camx)
-    ld e,(ix+2)
-    ld d,(ix+3)
-    or a
-    sbc hl,de
-    ld (adx),hl
-    ld hl,(camz)
-    ld e,(ix+4)
-    ld d,(ix+5)
-    or a
-    sbc hl,de
-    ld (adz),hl
-    ; --- turn toward it ---
-    ld a,(ix+6)
-    call BEARING
-    ld b,a
-    ld a,(ix+6)
-    add a,b
-    and 63
-    ld (ix+6),a
-    ; --- and close, at whatever pace its kind manages ---
-    ld b,1
-    call VEC
-    ld a,(eidx)
-    ld e,a
-    ld d,0
-    ld hl,espeed
-    add hl,de
-    ld a,(hl)
-    ld (enshift),a
-    ld hl,(vdx)
-    call ENSHR
-    ld (vdx),hl
-    ld hl,(vdz)
-    call ENSHR
-    ld (vdz),hl
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld de,(vdx)
-    add hl,de
-    call CLAMP
-    ld (ix+2),l
-    ld (ix+3),h
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld de,(vdz)
-    add hl,de
-    call CLAMP
-    ld (ix+4),l
-    ld (ix+5),h
-    ; --- fire, if it is facing you and close enough ---
-    pop hl
-    push hl
-    ld de,ecool-ealive
-    add hl,de
-    ld a,(hl)
-    or a
-    jr z,ENFIRE
-    dec a
-    ld (hl),a
-    jp ENDONE
-ENFIRE
-    ld a,(adx)
-    ld l,a
-    ld a,(adx+1)
-    ld h,a
-    call ABSHL
-    ld de,EFIRERNG
-    or a
-    sbc hl,de
-    jp nc,ENDONE
-    ld hl,(adz)
-    call ABSHL
-    ld de,EFIRERNG
-    or a
-    sbc hl,de
-    jp nc,ENDONE
-    ld a,(ix+6)
-    ld (fyaw),a
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld (fx),hl
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld (fz),hl
-    ld a,K_ESHOT
-    ld (fkind),a
-    call SPAWNSHOT
-    pop hl
-    push hl
-    ld de,ecool-ealive
-    add hl,de
-    ld (hl),40
-    jp ENDONE
-
-ENBLAST                     ; a tank coming apart: the shard grows, then goes
-    pop hl
-    push hl
-    ld de,eblast-ealive
-    add hl,de
-    ld a,(hl)
-    dec a
-    ld (hl),a
-    jr z,ENGONE
-    inc (ix+9)              ; the shard swells
-    ld a,(ix+7)
-    cp 6
-    jp nc,ENDONE
-    inc (ix+7)
-    inc (ix+8)
-    jp ENDONE
-ENGONE
-    pop hl
-    push hl
-    ld (hl),0               ; dead, and waiting to come back
-    ld de,ecool-ealive
-    add hl,de
-    ld (hl),30
-    ld (ix+0),#FF
-    jp ENDONE
-
-ENDEAD
-    pop hl
-    push hl
-    ld de,ecool-ealive
-    add hl,de
-    ld a,(hl)
-    or a
-    jr z,ENSPAWN
-    dec a
-    ld (hl),a
-    jp ENDONE
-ENSPAWN                     ; it comes in from eight cells away, on a bearing
-    call ENPICK             ; picked out of the same table as everything else
-    call RAND
-    ld a,h
-    and 63
-    ld (etmp),a
-    ld b,8
-    call VEC
-    ld hl,(vdx)
-    add hl,hl               ; RSC page eight is four cells; twice that is eight
-    ld de,(camx)
-    add hl,de
-    call CLAMP
-    ld (ix+2),l
-    ld (ix+3),h
-    ld hl,(vdz)
-    add hl,hl
-    ld de,(camz)
-    add hl,de
-    call CLAMP
-    ld (ix+4),l
-    ld (ix+5),h
-    ld a,(etmp)
-    add a,32                ; and it comes in facing you
-    and 63
-    ld (ix+6),a
-    pop hl
-    push hl
-    ld (hl),1
-    ld de,ecool-ealive
-    add hl,de
-    ld (hl),20
-    jp ENDONE
-
-ENPICK                      ; choose a kind, and copy what it is made of
-    ld c,0
-    ld a,(objkind)
-    cp OB_HUNT
-    jr nz,ENPR
-    ld a,(ehunt)
-    or a
-    jr nz,ENPH2
-    ld a,1                  ; the marked one goes out first
-    ld (ehunt),a
-    ld a,(eidx)
-    ld (ehuntslot),a
-    ld a,(objt1)
-    jr ENPGO
-ENPH2
-    ld a,(objt2)
-    jr ENPGO
-ENPR
-    call RAND
-    ld a,h
-    and 1
-    ld a,(objt2)
-    jr nz,ENPGO
-    ld a,(objt1)
-ENPGO
-    ld l,a
-    ld h,0
-    add hl,hl
-    add hl,hl
-    add hl,hl               ; eight bytes a kind
-    ld de,ETYPE
-    add hl,de
-    ld a,(hl)
-    ld (ix+0),a             ; what it looks like
-    inc hl
-    ld a,(hl)
-    ld (ix+7),a
-    inc hl
-    ld a,(hl)
-    ld (ix+8),a
-    inc hl
-    ld a,(hl)
-    ld (ix+9),a
-    inc hl
-    ld a,(hl)
-    ld (ix+10),a
-    ld (ix+11),0
-    inc hl
-    ld a,(eidx)
-    ld e,a
-    ld d,0
-    push hl
-    ld hl,ehull
-    add hl,de
-    ex de,hl
-    pop hl
-    ld a,(hl)
-    ld (de),a               ; how much it can take
-    inc hl
-    ld a,(eidx)
-    ld e,a
-    ld d,0
-    push hl
-    ld hl,espeed
-    add hl,de
-    ex de,hl
-    pop hl
-    ld a,(hl)
-    ld (de),a               ; how fast it moves
-    inc hl
-    ld a,(eidx)
-    ld e,a
-    ld d,0
-    push hl
-    ld hl,ework
-    add hl,de
-    ex de,hl
-    pop hl
-    ld a,(hl)
-    ld (de),a               ; and what it is worth
-    ret
-
-ENSHR                       ; HL right, arithmetically, as many times as asked
-enshift equ $+1
-    ld a,0
-    or a
-    ret z
-ENSH1
+SAR3
     sra h
     rr l
-    dec a
-    jr nz,ENSH1
+SAR2
+    sra h
+    rr l
+    sra h
+    rr l
     ret
 
-ENDONE
-    ld a,(eidx)
-    inc a
-    ld (eidx),a
-    pop hl
-    inc hl
-    pop bc
-    ld de,OBJSZ
-    add ix,de
-    dec b
-    jp nz,EN1
-    ret
-
-; ---------------------------------------------------------------------------
-; The sights, inside the slit, and the dashboard below it.
-; ---------------------------------------------------------------------------
-SIGHT
-    defb VWCX-5,VWCY, VWCX-4,VWCY, VWCX-3,VWCY
-    defb VWCX+3,VWCY, VWCX+4,VWCY, VWCX+5,VWCY
-    defb VWCX,VWCY-5, VWCX,VWCY-4, VWCX,VWCY-3
-    defb VWCX,VWCY+3, VWCX,VWCY+4, VWCX,VWCY+5
-
-HUD
-    ld a,VWCY-5
-    call TRKB               ; the sights must be cleared next frame too
-    ld a,VWCY+5
-    call TRKB
-    ld a,VWCX-5
-    call TRKX
-    ld a,VWCX+5
-    call TRKX
-    ld hl,SIGHT
-    ld b,12
-HU1
-    push bc
-    ld b,(hl)
-    inc hl
-    ld c,(hl)
-    inc hl
+; FREEAT -- may something stand at (HL, DE)?  Z if it may: inside the fence
+; and on open ground.  HL and DE come back as they went in.
+FREEAT
     push hl
-    ld a,(pflash)
-    or a
-    ld a,(PENTAB+7)
-    jr z,HU2
-    ld a,(PENTAB+3)         ; they flash red when something gets through
-HU2
-    call PLOT
+    push de
+    call INARENA
+    jr c,FRA1
+    ex de,hl
+    call INARENA
+    ex de,hl
+    jr c,FRA1
+    call OCCAT
+    pop de
     pop hl
-    pop bc
-    djnz HU1
-    ld a,(pflash)
-    or a
-    jr z,HU3
-    dec a
-    ld (pflash),a
-HU3
-    jp PANEL
+    ret
+FRA1
+    pop de
+    pop hl
+    or 1                    ; NZ: no
+    ret
 
-; --- the dashboard.  None of it is inside the slit, so none of it is in the
-; tracked rectangle; each piece clears its own small box instead.
-PANEL
-    ld a,6                  ; the score
-    ld (crx0),a
-    ld a,30
-    ld (crx1),a
-    ld a,144
-    ld (cry0),a
-    ld a,149
-    ld (cry1),a
-    call CLSRECT
-    ld hl,6
-    ld (dgy),hl
-    ld a,144
-    ld (dgy),a
-    ld a,(score+1)
-    rrca
-    rrca
-    rrca
-    rrca
-    call DGAT6
-    ld a,(score+1)
-    call DGAT10
-    ld a,(score)
-    rrca
-    rrca
-    rrca
-    rrca
-    call DGAT14
-    ld a,(score)
-    call DGAT18
-    ld a,6                  ; the hull, one block a point
-    ld (crx0),a
-    ld a,44
-    ld (crx1),a
-    ld a,166
-    ld (cry0),a
-    ld a,173
-    ld (cry1),a
-    call CLSRECT
-    ld a,(plives)
-    or a
-    jr z,PA2
+INARENA                     ; carry if HL is outside the fence
+    ld a,h
+    add a,ARENA/256
+    cp 2*ARENA/256
+    ccf
+    ret
+
+PHIT                        ; the player has been struck, A = how hard
     ld b,a
-    ld c,8
-PA1
-    push bc
-    ld a,(PENTAB+11)
-    ld b,c
-    ld c,168
-    call PLOT
-    pop bc
-    push bc
-    ld a,(PENTAB+11)
-    ld b,c
-    ld c,170
-    call PLOT
-    pop bc
-    ld a,c
-    add a,4
-    ld c,a
-    djnz PA1
-PA2
-    jp RADAR
-
-DGAT6
-    push af
-    ld a,8
-    jr DGAT
-DGAT10
-    push af
-    ld a,12
-    jr DGAT
-DGAT14
-    push af
-    ld a,16
-    jr DGAT
-DGAT18
-    push af
-    ld a,20
-DGAT
-    ld (txx),a
-    ld a,144
-    ld (txy),a
-    ld a,(PENTAB+8)
-    ld (txpen),a
-    pop af
-    and 15
-    add a,"0"
-    jp PUTCH
-
-; --- the scanner ------------------------------------------------------------
-RADAR
-    ld a,SCX0
-    ld (crx0),a
-    ld a,SCX1
-    ld (crx1),a
-    ld a,SCY0
-    ld (cry0),a
-    ld a,SCY1
-    ld (cry1),a
-    call CLSRECT
-    ld b,SCCX               ; you, in the middle, pointing up the glass
-    ld c,SCCY
-    ld a,(PENTAB+7)
-    call PLOT
-    ld b,SCCX
-    ld c,SCCY-2
-    ld a,(PENTAB+7)
-    call PLOT
-    ld b,SCCX
-    ld c,SCCY-3
-    ld a,(PENTAB+7)
-    call PLOT
-    ld a,(rdn)
-    or a
-    ret z
-    ld b,a
-    ld ix,rdbuf
-RD1
-    push bc
-    ld l,(ix+0)
-    ld h,(ix+1)
-    ld a,h                  ; a cell to the pixel on the glass
-    ld b,SCR-1
-    call RCLAMP
-    add a,SCCX
-    ld b,a
-    ld a,(ix+3)
-    push bc
-    ld b,SCR-1
-    call RCLAMP
-    pop bc
-    ld c,a
-    ld a,SCCY
-    sub c
-    ld c,a
-    ld a,(PENTAB+3)
-    call PLOT
-    ld de,4
-    add ix,de
-    pop bc
-    djnz RD1
-    ret
-
-RCLAMP                      ; hold A inside -B..+B
-    bit 7,a
-    jr nz,RCN
-    cp b
-    ret c
-    ld a,b
-    ret
-RCN
-    neg
-    cp b
-    jr c,RCN1
-    ld a,b
-RCN1
-    neg
-    ret
-
-; ---------------------------------------------------------------------------
-; Sound.  The AY sits behind the same PPI as the keyboard, so writing a
-; register is the same little dance: put the number on port A, strobe, put
-; the value on port A, strobe again.
-;
-; Channel A carries the engine as a tone, B the gun and C the blast as noise.
-; ---------------------------------------------------------------------------
-AYSET                       ; A = register, E = value
-    ld bc,#F400
-    out (c),a
-    ld bc,#F6C0
-    out (c),c
-    ld bc,#F600
-    out (c),c
-    ld bc,#F400
-    out (c),e
-    ld bc,#F680
-    out (c),c
-    ld bc,#F600
-    out (c),c
-    ret
-
-SNDINIT
-    ld bc,#F782             ; port A out, which is what writing needs
-    out (c),c
-    ld a,7
-    ld e,%00001110          ; tone on A, noise on B and C, ports left as input
-    call AYSET
     xor a
-    ld (seng),a
-    ld (sfire),a
+    ld (pclean),a
+    ld a,40
+    ld (pflash),a
+    ld a,12
     ld (sboom),a
+    ld a,(plives)
+    sub b
+    jr nc,PH1
+    xor a
+PH1
+    ld (plives),a
     ret
 
-SOUND
-    ld bc,#F782
-    out (c),c
-    ld a,7
-    ld e,%00001110
-    call AYSET
-    ld a,0                  ; the engine, a slow tone that you feel
-    ld e,#C0
-    call AYSET
-    ld a,1
-    ld e,#02
-    call AYSET
-    ld a,(seng)
-    ld e,a
-    ld a,8
-    call AYSET
-    ld a,(sboom)            ; one noise generator, so the blast has first claim
-    or a
-    ld e,26
-    jr nz,SN1
-    ld e,3
-SN1
-    ld a,6
-    call AYSET
-    ld a,(sfire)
-    or a
-    jr z,SN2
-    dec a
-    ld (sfire),a
-SN2
-    ld a,(sfire)
-    add a,a
-    add a,a
-    ld e,a
-    ld a,9
-    call AYSET
-    ld a,(sboom)
-    or a
-    jr z,SN3
-    dec a
-    ld (sboom),a
-SN3
-    ld a,(sboom)
-    add a,a
-    ld e,a
-    ld a,10
-    call AYSET
-    xor a                   ; the engine falls quiet unless something drives it
-    ld (seng),a
-    ret
-
-
 ; ---------------------------------------------------------------------------
-; The battlefield.  Ten obstacles to hide behind and eight posts to mark the
-; edge of it, then the tanks and the shells, which fill themselves in.
+; The objects.  Scenery that each sector scatters for itself, then the things
+; the game moves: the supply post and the beacon, the machines and the
+; Dreadnought's turret, and the shells.
 ; ---------------------------------------------------------------------------
+NSCEN   equ 10
 OBJS
-;       prim      kind       cx   cz yaw hx hz  h pen base
-    OBJ P_PYR,    K_SCENERY,  -9,  7, 0, 2, 2,  3,  6, 0
-    OBJ P_PYR,    K_SCENERY,   6,-11, 0, 2, 2,  2,  6, 0
-    OBJ P_PYR,    K_SCENERY,  11,  9, 0, 2, 2,  3,  6, 0
-    OBJ P_PYR,    K_SCENERY, -13, -9, 0, 2, 2,  2,  6, 0
-    OBJ P_BOX,    K_SCENERY,  -7, -6, 8, 2, 2,  2,  5, 0
-    OBJ P_BOX,    K_SCENERY,   9,  0,24, 2, 2,  3,  5, 0
-    OBJ P_BOX,    K_SCENERY,  -2, 12,40, 2, 2,  2,  5, 0
-    OBJ P_WEDGE,  K_SCENERY,   2, -4,16, 2, 2,  2, 14, 0
-    OBJ P_PRISM6, K_SCENERY, -12, -2, 0, 1, 1,  4, 10, 0
-    OBJ P_PRISM6, K_SCENERY,  13, -8, 0, 1, 1,  4, 10, 0
-    OBJ P_POLE,   K_SCENERY, -15,-15, 0, 1, 1,  4, 12, 0
-    OBJ P_POLE,   K_SCENERY,  15,-15, 0, 1, 1,  4, 12, 0
-    OBJ P_POLE,   K_SCENERY, -15, 15, 0, 1, 1,  4, 12, 0
-    OBJ P_POLE,   K_SCENERY,  15, 15, 0, 1, 1,  4, 12, 0
+SCENDAT
+    repeat NSCEN
+    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  1,  6, 0
+    rend
+SUPPLYDAT
+    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  1, 14, 0
+BEACONDAT
+    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  3,  8, 0
 ENEMYDAT
+    repeat NENEMY
     OBJ #FF,      K_ENEMY,    0,   0, 0, 1, 2,  1,  3, 0
-    OBJ #FF,      K_ENEMY,    0,   0, 0, 1, 2,  1,  3, 0
-    OBJ #FF,      K_ENEMY,    0,   0, 0, 1, 2,  1,  3, 0
+    rend
+TURRETDAT
+    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 2,  1,  8, 4
 SHOTDAT
+    repeat NSHOT
     OBJ #FF,      K_SHOT,     0,   0, 0, 1, 1,  1,  7, 1
-    OBJ #FF,      K_SHOT,     0,   0, 0, 1, 1,  1,  7, 1
-    OBJ #FF,      K_SHOT,     0,   0, 0, 1, 1,  1,  7, 1
+    rend
     defb #FE
 
 ; --- state ----------------------------------------------------------------
@@ -1210,36 +537,36 @@ adx     defw 0
 adz     defw 0
 abx     defb 0
 abz     defb 0
+afx     defb 0
+afz     defb 0
 smneg   defb 0
 seed    defw #A55A
-etmp    defb 0
-pback   defb 0
+inp     defb 0
+tcnt    defb 0              ; ticks played, which is what paces everything
+lastf   defb 0              ; the clock when the last frame's ticks were played
+pturn   defb 1
+pmove   defb 0
 pcool   defb 0
-seng    defb 0
-sfire   defb 0
-sboom   defb 0
 pflash  defb 0
 plives  defb 4
+pmaxl   defb 4
+pgun    defb 56
+ppage   defb 2
+pshell  defb 40
 score   defw 0
 fx      defw 0
 fz      defw 0
 fyaw    defb 0
 fkind   defb 0
-dgx     defw 0
-dgy     defw 0
-dgry    defb 0
-rl0     defw 0
-rl1     defw 0
-ealive  defs NENEMY
-ecool   defs NENEMY
-eblast  defs NENEMY
-slife   defs NSHOT
+flife   defb 0
 
 ; ---------------------------------------------------------------------------
 START
-    ld sp,#7F00
+    di
+    ld sp,STACK
     call SCRINIT
     call SNDINIT
+    call INTON
 GAME
     call MENU
     ; a fresh campaign
@@ -1258,6 +585,8 @@ GMLOOP
     call SECTOR
     or a
     jr z,GMDEAD
+    cp 2
+    jr z,GAME               ; given up: back to the title
     call DEBRIEF
     ld a,(msec)
     inc a
@@ -1272,16 +601,22 @@ GMBASE
     jr GMLOOP
 GMDEAD
     ld hl,T_OVER
+    ld a,(objfail)
+    or a
+    jr z,GMD1
+    ld hl,T_FELL
+GMD1
     call ENDSCR
     jr GAME
 
 ; ---------------------------------------------------------------------------
 ; One sector.  Returns A = 1 if the orders were carried out, 0 if you were
-; not there at the end to say so.
+; not there at the end to say so, 2 if you gave it up.
 ; ---------------------------------------------------------------------------
 SECTOR
     call SECSETUP
     call BOTHCLR            ; the briefing must not show through the hull
+    call PANELNEW
     xor a
     ld (lbase),a
     call COCKPIT
@@ -1290,30 +625,157 @@ SECTOR
     call COCKPIT
     xor a
     ld (lbase),a
+    ld a,(frames)
+    ld (lastf),a
 GLOOP
-    call KEYSCAN
-    call PLAYER
-    call ENEMIES
-    call SHOTS
-    call SOUND
-    call CLSBAND
-    call SCENE
-    call HUD
-    call SAVEBAND
-    call WAITVS
-    call FLIP
-    ld a,(plives)
+    ; --- the first half: the game, and the next picture as a list of lines.
+    ; None of it touches the screen, so it does not wait for the buffer.
+    call INPUT
+    ld a,(inp)
+    bit I_QUIT,a
+    jr nz,GQUIT
+    bit I_PAUSE,a
+    call nz,PAUSE
+    ; however long the last frame took, play that much of the game
+    ld hl,frames
+    ld a,(lastf)
+    ld b,a
+    ld a,(hl)
+    ld (lastf),a
+    sub b
+    jr nz,GL1
+    inc a                   ; never none at all
+GL1
+    cp 9
+    jr c,GL2
+    ld a,8                  ; and never a lurch
+GL2
+    ld b,a
+GL3
+    push bc
+    call TICK
+    pop bc
+    ld a,(gover)
     or a
-    jr z,GLOST
-    call OBJCHK
+    jr nz,GL4
+    djnz GL3
+GL4
+    call VIEW
+    ; --- the second half: pixels, once the buffer is no longer on show
+    call WAITFLIP
+    call CLSBANDS
+    call DLPLAY
+    call HUD
+    call FLIPREQ
+    ld a,(gover)
     or a
     jp z,GLOOP
-    ld a,1
-    ret
-GLOST
+    cp 1
+    jr z,GWON
     xor a
+    jr GEND
+GWON
+    ld a,1
+GEND
+    push af
+    call SNDOFF
+    call WAITFLIP           ; leave the buffers as the still screens expect
+    pop af
+    ret
+GQUIT
+    call SNDOFF
+    call WAITFLIP
+    ld a,2
     ret
 
+; ---------------------------------------------------------------------------
+; TICK -- a fiftieth of a second of the game.
+;
+; Not everything happens every tick.  You move on all of them; the machines
+; move on the even ones and the shells on the odd ones, twice as far, which
+; halves what a tick costs and cannot be seen at twenty-five frames a second.
+; One machine does its thinking on each of three ticks in four, and the
+; fourth is for the sector itself: the supply post, the clock, the sound.
+; ---------------------------------------------------------------------------
+TICK
+    ld hl,tcnt
+    inc (hl)
+    call PLAYER
+    ld a,(tcnt)
+    rra
+    jr c,TK1
+    call ENMOVE
+    jr TK2
+TK1
+    call SHOTS
+TK2
+    ld a,(tcnt)
+    and 3
+    cp 3
+    jp nz,ENTHINK           ; A = which machine
+    call WORLD
+    call SOUND
+    ld a,(plives)
+    or a
+    jr nz,TK3
+    ld a,2                  ; destroyed
+    ld (gover),a
+    ret
+TK3
+    jp OBJCHK
+
+; ---------------------------------------------------------------------------
+; PAUSE -- hold everything until P is let go and pressed again.
+; ---------------------------------------------------------------------------
+T_PAUSED defb "PAUSED",0
+
+PAUSE
+    call SNDOFF
+    ld a,(lbase)            ; write on the buffer that is on show
+    xor #C0
+    ld (lbase),a
+    ld a,(PENTAB+8)
+    ld b,52
+    ld c,188
+    ld hl,T_PAUSED
+    call PUTAT
+PAU1
+    call INPUT
+    ld a,(inp)
+    bit I_PAUSE,a
+    jr nz,PAU1
+PAU2
+    call INPUT
+    ld a,(inp)
+    bit I_QUIT,a
+    jr nz,PAU4
+    bit I_PAUSE,a
+    jr z,PAU2
+PAU3
+    call INPUT
+    ld a,(inp)
+    bit I_PAUSE,a
+    jr nz,PAU3
+PAU4
+    ld a,52
+    ld (crx0),a
+    ld a,82
+    ld (crx1),a
+    ld a,188
+    ld (cry0),a
+    ld a,193
+    ld (cry1),a
+    call CLSRECT
+    ld a,(lbase)
+    xor #C0
+    ld (lbase),a
+    ld a,(frames)           ; the clock did not stop; the game did
+    ld (lastf),a
+    ret
+
+; ---------------------------------------------------------------------------
+; SECSETUP -- everything a sector starts with.
+; ---------------------------------------------------------------------------
 SECSETUP
     call NARROW
     ld hl,300
@@ -1328,19 +790,21 @@ SECSETUP
     ld (pcool),a
     ld (pflash),a
     ld (objk),a
+    ld (gover),a
+    ld (objfail),a
+    ld (tcnt),a
     ld a,1
     ld (pclean),a
+    ld (pturn),a
     ; what the upgrades bought
-    ld hl,upg
-    ld a,(hl)
+    ld a,(upg)
     ld e,a
     ld d,0
-    push de
     ld hl,UPARMOUR
     add hl,de
     ld a,(hl)
     ld (plives),a
-    pop de
+    ld (pmaxl),a
     ld a,(upg+1)
     ld e,a
     ld hl,UPGUN
@@ -1385,57 +849,22 @@ SECSETUP
     inc hl
     ld a,(hl)
     ld (objt2),a
-    ld a,(objkind)
-    cp OB_SURVIVE
-    jr nz,SQ1
-    ld a,(objpar)           ; seconds, at about twelve frames to the second
-    ld l,a
-    ld h,0
-    add hl,hl
-    add hl,hl
-    ld d,h
-    ld e,l
-    add hl,hl
-    add hl,de
-    ld (objtime),hl
-SQ1
-    ; every slot empty, and the tanks come in one at a time
-    ld ix,ENEMY0
-    ld b,NENEMY
-    ld hl,ealive
-    ld c,12
-SQ2
-    ld (hl),0
-    ld (ix+0),#FF
-    push hl
-    ld de,ecool-ealive
-    add hl,de
-    ld (hl),c
-    pop hl
-    inc hl
-    ld a,c
-    add a,18
-    ld c,a
-    ld de,OBJSZ
-    add ix,de
-    djnz SQ2
+    ld a,(objpar)           ; a timed sector counts its seconds down
+    ld (objsec),a
     xor a
-    ld (ehunt),a
-    ld ix,SHOT0
-    ld b,NSHOT
-    ld hl,slife
-SQ3
-    ld (hl),0
-    ld (ix+0),#FF
-    inc hl
-    ld de,OBJSZ
-    add ix,de
-    djnz SQ3
-    ret
+    ld (objtick),a
+    call SECGEN             ; the ground, and what stands on it
+    call ENINIT
+    jp SHINIT
 
-OBJCHK                      ; A = 1 once the orders have been carried out
+; ---------------------------------------------------------------------------
+; OBJCHK -- have the orders been carried out?  Sets (gover) to 1 if so.
+; ---------------------------------------------------------------------------
+OBJCHK
     ld a,(objkind)
     cp OB_SURVIVE
+    jr z,OBCS
+    cp OB_DEFEND
     jr z,OBCS
     cp OB_HUNT
     jr z,OBCH
@@ -1444,25 +873,27 @@ OBJCHK                      ; A = 1 once the orders have been carried out
     cp (hl)
     jr z,OBCDONE
     jr c,OBCDONE
-    xor a
     ret
 OBCS
-    ld hl,(objtime)         ; SURVIVE: long enough
-    ld a,h
-    or l
-    jr z,OBCDONE
-    dec hl
-    ld (objtime),hl
-    xor a
-    ret
+    ld hl,objtick           ; SURVIVE and DEFEND: long enough
+    ld a,(hl)
+    add a,4                 ; this is looked at one tick in four
+    ld (hl),a
+    cp 50
+    ret c
+    sub 50                  ; a second has gone by
+    ld (hl),a
+    ld hl,objsec
+    dec (hl)
+    ret nz
+    jr OBCDONE
 OBCH
     ld a,(ehunt)            ; HUNT: the marked one is gone
     cp 2
-    jr z,OBCDONE
-    xor a
-    ret
+    ret nz
 OBCDONE
     ld a,1
+    ld (gover),a
     ret
 
 objkind defb 0
@@ -1471,14 +902,7 @@ objmax  defb 0
 objt1   defb 0
 objt2   defb 0
 objk    defb 0
-objtime defw 0
-ehunt   defb 0
-pgun    defb 14
-ppage   defb 2
-pshell  defb 20
-eidx    defb 0
-hidx    defb 0
-ehuntslot defb 0
-ehull   defs NENEMY
-espeed  defs NENEMY
-ework   defs NENEMY
+objsec  defb 0
+objtick defb 0
+objfail defb 0              ; the beacon fell: that is how the sector was lost
+gover   defb 0              ; 0 playing, 1 the orders are carried out, 2 lost

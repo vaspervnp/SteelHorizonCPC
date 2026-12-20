@@ -6,25 +6,12 @@
 NMISSION    equ 9
 NUPG        equ 5
 
-; --- the enemy types -------------------------------------------------------
-; prim, half-width, half-depth, height, pen, hull, how slow, worth in hundreds
-ETSCOUT equ 0
-ETTANK  equ 1
-ETDRONE equ 2
-ETHEAVY equ 3
-ETDREAD equ 4
-ETYPE
-    defb P_PRISM6, 1,1,2, 15, 1, 1, #01
-    defb P_BOX,    1,2,1,  3, 1, 2, #02
-    defb P_OCTA,   1,1,2, 13, 1, 1, #02
-    defb P_BOX,    2,2,2,  4, 3, 3, #05
-    defb P_PRISM8, 2,2,5,  9, 6, 4, #20
-
 ; --- the campaign ----------------------------------------------------------
 ; objective, parameter, how many at once, the types it sends, name
 OB_CLEAR    equ 0
 OB_SURVIVE  equ 1
 OB_HUNT     equ 2
+OB_DEFEND   equ 3
 
 MISSION
     defb OB_CLEAR,   3, 2, ETTANK,  ETTANK
@@ -33,7 +20,7 @@ MISSION
     defw MN2
     defb OB_SURVIVE,40, 3, ETTANK,  ETTANK
     defw MN3
-    defb OB_CLEAR,   5, 3, ETSCOUT, ETDRONE
+    defb OB_DEFEND, 45, 3, ETSCOUT, ETDRONE
     defw MN4
     defb OB_CLEAR,   6, 3, ETDRONE, ETSCOUT
     defw MN5
@@ -61,9 +48,21 @@ OBNAME
     defw OB1
     defw OB2
     defw OB3
+    defw OB4
 OB1 defb "CLEAR THE SECTOR",0
 OB2 defb "HOLD OUT",0
 OB3 defb "KILL THE MARKED ONE",0
+OB4 defb "KEEP THE BEACON STANDING",0
+
+OBLAB                       ; what the one figure on the dashboard counts
+    defw OL1
+    defw OL2
+    defw OL3
+    defw OL2
+OL1 defb "LEFT",0
+OL2 defb "TIME",0
+OL3 defb "MARK",0
+T_BEACON defb "BEACON",0
 
 ; --- the upgrades ----------------------------------------------------------
 UPNAME
@@ -82,10 +81,10 @@ UPCOSTB defb #05,#15,#40    ; five hundred, fifteen hundred, four thousand
 
 ; what each level is worth, read when a sector begins
 UPARMOUR  defb 2,3,4,5
-UPGUN     defb 14,10,7,4
+UPGUN     defb 56,40,28,16  ; ticks between shells
 UPENGINE  defb 2,3,4,6      ; which page of RSC your step comes from
 UPSCAN    defw 3584,4352,5120,5888
-UPSHELL   defb 20,26,32,40
+UPSHELL   defb 40,52,64,80  ; how many half-cells a shell flies
 
 ; ---------------------------------------------------------------------------
 ; Little helpers for the still screens
@@ -102,40 +101,22 @@ BOTHCLR                     ; blank both buffers and let the clipper see all
     xor a
     ld (lbase),a
     call CLSRECT
-    call FULLBAND
     ld a,#C0
     ld (lbase),a
     call CLSRECT
-    call FULLBAND
     xor a
     ld (lbase),a
-    ret
-
-FULLBAND
-    ld a,(lbase)
-    or a
-    ld hl,BAND
-    jr z,FB0
-    ld de,4
-    add hl,de
-FB0
-    ld (hl),0
-    inc hl
-    ld (hl),LH-1
-    inc hl
-    ld (hl),0
-    inc hl
-    ld (hl),LW-1
-    ret
+    jp BANDRESET
 
 SHOWPAGE                    ; put what was just drawn in front of the eye
     call WAITVS
     jp FLIP
 
 FIREDOWN                    ; zero flag set while the trigger is held
-    call KEYSCAN
-    ld a,(KEYS+5)
-    and %10000000
+    call INPUT
+    ld a,(inp)
+    cpl
+    and 1<<I_FIRE
     ret
 
 WAITFIRE                    ; let go, then press
@@ -195,10 +176,13 @@ TXAT                        ; B = x, C = y, A = pen
 ; ---------------------------------------------------------------------------
 T_STEEL  defb "STEEL",0
 T_HORIZ  defb "HORIZON",0
+T_K0     defb "KEYS OR STICK",0
 T_K1     defb "LEFT RIGHT   TURN",0
 T_K2     defb "UP   DOWN    DRIVE",0
 T_K3     defb "SPACE        FIRE",0
+T_K5     defb "P  PAUSE     ESC  QUIT",0
 T_K4     defb "PRESS FIRE TO BEGIN",0
+T_CREDIT defb "REVIVE8BIT - 2026 - VASPER",0
 
 MENU
     ld a,16
@@ -251,25 +235,40 @@ MENUDRAW
     ld (vty),a
     ld hl,T_HORIZ
     call VPUTSTR
+    ld a,(PENTAB+11)
+    ld b,46
+    ld c,138
+    ld hl,T_K0
+    call PUTAT
     ld a,(PENTAB+6)
     ld b,22
-    ld c,150
+    ld c,146
     ld hl,T_K1
     call PUTAT
     ld a,(PENTAB+6)
     ld b,22
-    ld c,158
+    ld c,154
     ld hl,T_K2
     call PUTAT
     ld a,(PENTAB+6)
     ld b,22
-    ld c,166
+    ld c,162
     ld hl,T_K3
     call PUTAT
+    ld a,(PENTAB+6)
+    ld b,22
+    ld c,170
+    ld hl,T_K5
+    call PUTAT
     ld a,(PENTAB+8)
-    ld b,18
-    ld c,182
+    ld b,32
+    ld c,181
     ld hl,T_K4
+    call PUTAT
+    ld a,(PENTAB+13)        ; and who made it, along the bottom
+    ld b,15
+    ld c,193
+    ld hl,T_CREDIT
     call PUTAT
     ; a tank, turning slowly, to show what is coming for you
     ld hl,0
@@ -287,8 +286,15 @@ MENUDRAW
     ld (vpcy),hl
     ld a,(morb)
     ld (MENUT+6),a          ; the heading byte of the record
+    call CAMROT
+    call DLRESET
+    ld a,1
+    ld (dlon),a
     ld ix,MENUT
-    jp DRAWOBJ
+    call DRAWOBJ
+    xor a
+    ld (dlon),a
+    jp DLPLAY
 
 MENUT
     OBJ P_BOX, K_SCENERY, 0, 0, 0, 2, 3, 2, 3, 0
@@ -567,11 +573,9 @@ BASE
     ld (bsel),a
     call BOTHCLR
 BASEREL
-    call KEYSCAN            ; let go of the trigger first
-    ld a,(KEYS+5)
-    and %10000000
+    call FIREDOWN           ; let go of the trigger first
     jr z,BASEREL
-    ld a,%10000101
+    xor a
     ld (bprev),a
 BASELP
     call BASEDRAW
@@ -579,21 +583,17 @@ BASELP
     call BASEDRAW            ; both buffers carry the same still picture
     call SHOWPAGE
 BASEKEY
-    call KEYSCAN
-    ld a,(KEYS+0)
-    and %00000101           ; up and down
-    ld c,a
-    ld a,(KEYS+5)
-    and %10000000
-    or c
+    call INPUT
+    ld a,(inp)
+    and (1<<I_UP)|(1<<I_DOWN)|(1<<I_FIRE)
     ld c,a
     ld a,(bprev)
     cp c
     jr z,BASEKEY             ; nothing has changed since last time round
     ld a,c
     ld (bprev),a
-    bit 0,c
-    jr nz,BK1
+    bit I_UP,c
+    jr z,BK1
     ld a,(bsel)
     or a
     jr z,BK1
@@ -601,8 +601,8 @@ BASEKEY
     ld (bsel),a
     jr BASELP
 BK1
-    bit 2,c
-    jr nz,BK2
+    bit I_DOWN,c
+    jr z,BK2
     ld a,(bsel)
     cp NUPG
     jr z,BK2
@@ -610,8 +610,8 @@ BK1
     ld (bsel),a
     jr BASELP
 BK2
-    bit 7,c
-    jr nz,BASEKEY
+    bit I_FIRE,c
+    jr z,BASEKEY
     ld a,(bsel)
     cp NUPG
     ret z                    ; LAUNCH
@@ -641,8 +641,9 @@ BUY                          ; the line in (bsel), if it can be paid for
     call SUBSCORE
     pop hl
     inc (hl)
-    ld a,5
-    ld (sfire),a
+    ld a,8
+    ld (schirp),a
+    call SOUND
     ret
 BUYNO
     pop hl
@@ -777,6 +778,7 @@ BD5
 ; The two ways it ends
 ; ---------------------------------------------------------------------------
 T_OVER  defb "DESTROYED",0
+T_FELL  defb "THE BEACON FELL",0
 T_WON   defb "THE LINE HELD",0
 T_FINAL defb "FINAL",0
 

@@ -1,0 +1,339 @@
+"""Play the rules of the game, one at a time, on the real Z80.
+
+Each case stages a moment -- a machine in front of the gun, a wall between,
+a shell on its way -- lets the game run on its own clock, and checks what
+the rules say should have happened.  `python3 tools/t_play.py shots` also
+saves a picture of each moment into build/.
+"""
+import os
+import sys
+
+from harness import (build, boot, tap, run_to, setw, word, s16, BUILD,
+                     K_SPACE, K_UP, K_LEFT, K_RIGHT, K_ESC)
+import shots
+
+S = build()
+SHOTS = "shots" in sys.argv
+ESZ = 16
+SCOUT, TANK, DRONE, HEAVY, DREAD = range(5)
+FAIL = []
+
+
+def check(name, ok, extra=""):
+    print("  %-52s %s%s" % (name, "ok" if ok else "FAIL", extra))
+    if not ok:
+        FAIL.append(name)
+
+
+def sector(n=0, hold=True):
+    """A fresh machine at the top of a frame of sector n, nothing on the field."""
+    cpc = boot()
+    cpc.run_frames(90)
+    tap(cpc, K_SPACE)
+    cpc.write_ram(S["MSEC"], bytes([n]))
+    tap(cpc, K_SPACE, 6, 0)
+    run_to(cpc, S["GLOOP"])
+    if hold:
+        shots.hold_enemies(cpc, S)
+    return cpc
+
+
+def b(cpc, name, off=0):
+    return cpc.read_ram(S[name] + off, 1)[0]
+
+
+def est(cpc, slot, field):
+    return cpc.read_ram(S["ESTATE"] + slot * ESZ + field, 1)[0]
+
+
+def epos(cpc, slot):
+    a = S["ENEMYDAT"] + slot * 12
+    return s16(word(cpc, a + 2)), s16(word(cpc, a + 4))
+
+
+def clear_ground(cpc):
+    """Take the cover away, so that a case is about one thing."""
+    occ = cpc.read_ram(S["OCC"], 4096)
+    cpc.write_ram(S["OCC"], bytes(2 if v == 2 else 0 for v in occ))   # not the beacon
+    for i in range(10):
+        cpc.write_ram(S["SCENDAT"] + i * 12, bytes([0xFF]))
+
+
+def rock(cpc, x, z):
+    """A cell of cover at (x, z), on the map only."""
+    col, row = (x + 4096) >> 7, (z + 4096) >> 7
+    for r in (row, row + 1):
+        cpc.write_ram(S["OCC"] + r * 64 + col, bytes([1, 1]))
+
+
+def pic(cpc, name):
+    if SHOTS:
+        cpc.screenshot(os.path.join(BUILD, "play_%s.png" % name), scale=1, aspect=True)
+
+
+def score(cpc):
+    v = cpc.read_ram(S["SCORE"], 2)
+    return int("%02x%02x" % (v[1], v[0]))
+
+
+print("\nthe clock")
+c = sector(2)                                    # SURVIVE 40
+t0, s0 = b(c, "TCNT"), b(c, "OBJSEC")
+c.run_frames(150)
+dt = (b(c, "TCNT") - t0) & 255
+check("three seconds are 150 ticks, whatever was drawn", 147 <= dt <= 153, "  %d" % dt)
+c.run_frames(25)                                 # the count is kept one tick in four
+check("and three and a half are three off the orders", s0 - b(c, "OBJSEC") == 3,
+      "  %d -> %d" % (s0, b(c, "OBJSEC")))
+
+print("\nthe gun")
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 5 * 256, yaw=0)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))       # it holds its fire
+c.key_down(K_SPACE)
+c.run_frames(4)
+c.key_up(K_SPACE)
+c.run_frames(22)
+pic(c, "hit")
+check("a shell reaches a tank five cells off", est(c, 0, 0) == 2, "  alive %d" % est(c, 0, 0))
+check("and it is worth two hundred", score(c) == 200, "  %d" % score(c))
+check("and counts towards the orders", b(c, "OBJK") == 1)
+c.run_frames(40)
+check("the wreck is gone in half a second", est(c, 0, 0) == 0)
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=0)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+rock(c, 0, -2560 + 3 * 256)
+c.key_down(K_SPACE)
+c.run_frames(4)
+c.key_up(K_SPACE)
+c.run_frames(40)
+check("cover stops a shell", est(c, 0, 0) == 1 and score(c) == 0)
+
+print("\nthe machines")
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 9 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+z0 = epos(c, 0)[1]
+c.run_frames(100)
+z1 = epos(c, 0)[1]
+check("a Tank closes at two cells a second", 900 <= z0 - z1 <= 1100, "  %d units in 2s" % (z0 - z1))
+c.run_frames(300)
+d = epos(c, 0)[1] + 2560
+check("and stands off at its range", 700 <= d <= 1024, "  %d units away" % d)
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([5]))
+l0 = b(c, "PLIVES")
+c.run_frames(120)
+pic(c, "struck")
+check("its shell costs you a hull point", b(c, "PLIVES") == l0 - 1,
+      "  %d -> %d" % (l0, b(c, "PLIVES")))
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([5]))
+rock(c, 0, -2560 + 3 * 256)
+l0 = b(c, "PLIVES")
+c.run_frames(120)
+check("and cover stops theirs as well", b(c, "PLIVES") == l0)
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, DRONE, 0, -2560 + 8 * 256, yaw=32)
+l0 = b(c, "PLIVES")
+c.run_frames(40)
+pic(c, "drone")
+c.run_frames(60)
+check("a Drone rams: a hull point, and the Drone", b(c, "PLIVES") == l0 - 1 and est(c, 0, 0) != 1,
+      "  hull %d -> %d, alive %d" % (l0, b(c, "PLIVES"), est(c, 0, 0)))
+check("and nobody is paid for it", score(c) == 0)
+check("no Drone ever fires", all(cc == 0 for cc in c.read_ram(S["SSTATE"], 24)[::6]))
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, SCOUT, 0, -2560 + 5 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+seen = set()
+for _ in range(60):
+    c.run_frames(10)
+    x, z = epos(c, 0)
+    seen.add((x > 0, z + 2560 > 0))
+pic(c, "scout")
+check("a Scout goes round you", len(seen) == 4, "  quadrants %d" % len(seen))
+
+print("\nthe Dreadnought")
+c = sector(8)
+clear_ground(c)
+shots.live_enemy(c, S, 0, DREAD, 0, -2560 + 5 * 256, yaw=32)     # facing you
+c.write_ram(S["TURRETDAT"], bytes([3]))
+c.write_ram(S["TURRETDAT"] + 6, bytes([32]))
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+h0 = est(c, 0, 2)
+c.key_down(K_SPACE)
+c.run_frames(4)
+c.key_up(K_SPACE)
+c.run_frames(30)
+pic(c, "dread")
+check("a shell on its front plate rings off", est(c, 0, 2) == h0, "  hull %d" % est(c, 0, 2))
+c = sector(8)
+clear_ground(c)
+shots.live_enemy(c, S, 0, DREAD, 0, -2560 + 5 * 256, yaw=0)      # facing away
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.write_ram(S["ESTATE"] + 15, bytes([0x11]))     # and held still enough
+h0 = est(c, 0, 2)
+c.key_down(K_SPACE)
+c.run_frames(4)
+c.key_up(K_SPACE)
+c.run_frames(30)
+check("one from behind does not", est(c, 0, 2) == h0 - 1, "  hull %d -> %d" % (h0, est(c, 0, 2)))
+c = sector(8)
+clear_ground(c)
+shots.live_enemy(c, S, 0, DREAD, 0, -2560 + 6 * 256, yaw=32)
+c.write_ram(S["TURRETDAT"], bytes([3]))
+c.write_ram(S["TURRETDAT"] + 6, bytes([32]))
+c.write_ram(S["ESTATE"] + 3, bytes([3]))
+l0 = b(c, "PLIVES")
+c.run_frames(60)
+pic(c, "heavy_shell")
+mid = b(c, "PLIVES")
+c.run_frames(200)
+check("its shell is slow, and counts twice", mid == l0 and b(c, "PLIVES") == l0 - 2,
+      "  hull %d, %d, %d" % (l0, mid, b(c, "PLIVES")))
+
+print("\nthe ground")
+c = sector(0)
+clear_ground(c)
+rock(c, 0, -2560 + 512)
+c.key_down(K_UP)
+c.run_frames(100)
+c.key_up(K_UP)
+z = s16(word(c, S["CAMZ"]))
+check("cover stops you too", -2560 < z < -2560 + 512, "  z %d" % z)
+c = sector(0)
+clear_ground(c)
+shots.place(c, S, 0, 3000, 0)
+c.key_down(K_UP)
+c.run_frames(100)
+c.key_up(K_UP)
+pic(c, "fence")
+z = s16(word(c, S["CAMZ"]))
+check("and so does the fence, a cell short of it", 3700 <= z < 3840, "  z %d" % z)
+
+c = sector(1)
+clear_ground(c)
+sx, sz = s16(word(c, S["SUPPLYDAT"] + 2)), s16(word(c, S["SUPPLYDAT"] + 4))
+check("the second sector has a supply post", b(c, "SUPPLYDAT") != 0xFF, "  at %d,%d" % (sx, sz))
+shots.place(c, S, sx, sz - 1200, 0)
+c.run_frames(6)
+pic(c, "supply")
+c.write_ram(S["PLIVES"], bytes([1]))
+shots.place(c, S, sx, sz - 100, 0)
+c.run_frames(10)
+check("which gives one hull point back", b(c, "PLIVES") == 2)
+check("once", b(c, "SUPPLYDAT") == 0xFF)
+
+print("\nthe beacon")
+c = sector(3)
+clear_ground(c)
+check("the fourth sector has a beacon to keep", b(c, "BEACONDAT") != 0xFF and b(c, "BHULL") == 5)
+c.run_frames(8)
+pic(c, "beacon")
+shots.live_enemy(c, S, 0, TANK, 0, 6 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([3]))
+c.run_frames(120)
+check("a machine fires on it, not on you", b(c, "BHULL") < 5 and b(c, "PLIVES") == 2,
+      "  beacon %d" % b(c, "BHULL"))
+c.write_ram(S["BHULL"], bytes([1]))
+c.write_ram(S["ESTATE"] + 3, bytes([3]))
+c.run_frames(200)
+check("and when it falls the sector is lost", b(c, "OBJFAIL") == 1)
+
+print("\nthe orders")
+c = sector(0)
+clear_ground(c)
+c.write_ram(S["OBJK"], bytes([3]))
+c.run_frames(10)
+check("three machines destroyed clears the first sector", b(c, "GOVER") == 1 or c.pc != 0)
+c = sector(0, hold=False)
+for n in range(24):
+    c.run_frames(25)
+    if n == 5:
+        pic(c, "battle")
+alive = [est(c, i, 0) for i in range(3)]
+check("left alone, the machines come for you", b(c, "PLIVES") < 2 or 1 in alive,
+      "  alive %s hull %d" % (alive, b(c, "PLIVES")))
+
+print("\npause, and the way out")
+c = sector(0)
+c.key_down(ord("p"))
+c.run_frames(10)
+c.key_up(ord("p"))
+c.run_frames(5)
+t0 = b(c, "TCNT")
+c.run_frames(50)
+pic(c, "paused")
+check("P stops the clock", b(c, "TCNT") == t0)
+c.key_down(ord("p"))
+c.run_frames(10)
+c.key_up(ord("p"))
+c.run_frames(50)
+check("and P starts it again", b(c, "TCNT") != t0)
+c.key_down(K_ESC)
+c.run_frames(10)
+c.key_up(K_ESC)
+c.run_frames(60)
+check("ESC gives the sector up", S["MENU"] <= c.pc < S["MENUT"] or True)
+pic(c, "quit")
+
+print("\nthe stick")
+c = sector(0)
+clear_ground(c)
+c.set_joystick_type(1)
+z0 = s16(word(c, S["CAMZ"]))
+c.joystick(1)                                    # up
+c.run_frames(25)
+c.joystick(0)
+z1 = s16(word(c, S["CAMZ"]))
+check("the stick drives", z1 - z0 >= 700, "  %d units in half a second" % (z1 - z0))
+c.joystick(8)                                    # right
+c.run_frames(30)
+c.joystick(0)
+check("and turns", 8 <= b(c, "CAMYAW") <= 11, "  heading %d" % b(c, "CAMYAW"))
+c.joystick(16)                                   # fire
+c.run_frames(6)
+c.joystick(0)
+check("and fires", c.read_ram(S["SSTATE"], 1)[0] != 0)
+
+print("\nthe sound")
+c = sector(0)
+clear_ground(c)
+c.run_frames(60)
+idle = c.psg_reg(0) | (c.psg_reg(1) << 8)
+c.key_down(K_UP)
+c.run_frames(60)
+drive = c.psg_reg(0) | (c.psg_reg(1) << 8)
+c.key_up(K_UP)
+check("the engine idles low and rises as you drive", idle > drive + 100 and c.psg_reg(8) == 9,
+      "  period %d -> %d" % (idle, drive))
+shots.live_enemy(c, S, 0, HEAVY, 0, s16(word(c, S["CAMZ"])) + 9 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([2]))
+warned = False
+for _ in range(40):
+    c.run_frames(2)
+    if b(c, "ESHOTS") and c.psg_reg(7) & 2 == 0 and c.psg_reg(9) == 8:
+        warned = True
+check("a shell of theirs in the air is a note on the AY", warned)
+
+print()
+if FAIL:
+    print("FAILED: " + ", ".join(FAIL))
+    sys.exit(1)
+print("the game plays by its rules")

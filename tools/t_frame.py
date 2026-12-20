@@ -1,53 +1,82 @@
-"""How long one frame of Steel Horizon takes, on the real thing."""
-import os
-import subprocess
+"""How long one frame of Steel Horizon takes, on the real thing.
+
+Three scenes, all fixed so that two builds can be compared figure for figure:
+
+    quiet   the start of sector one: open ground, the mountains, nothing else
+    field   the middle of the sector, looking across its cover
+    busy    three machines parked in front of the gun, one of them close
+
+The figure for TICK is all the game played in that frame: as many fiftieths
+of a second as the frame before it took to draw.
+"""
 import sys
 
-sys.path.insert(0, os.path.expanduser("~/cpcemu"))
-from cpc import CPC                                           # noqa: E402
+from harness import build, boot, to_sector, run_to, setw
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC, OUT, TOP = "game/tank.asm", "/tmp/tank", "GLOOP"
-MARKS = ("KEYSCAN", "PLAYER", "ENEMIES", "SHOTS", "CLSBAND", "SCENE", "HUD",
-         "SAVEBAND", "WAITVS", "FLIP")
-subprocess.run(["rasm", SRC, "-I", "src", "-I", os.path.dirname(SRC),
-                "-o", OUT, "-s", "-ec", "-os", OUT + ".sym"],
-               cwd=HERE, check=True, stdout=subprocess.DEVNULL)
-S = {}
-for line in open(OUT + ".sym"):
-    p = line.split()
-    if len(p) >= 2 and p[1].startswith("#"):
-        S[p[0].upper()] = int(p[1][1:], 16)
+MARKS = ("INPUT", "TICK", "SKYLINE", "SCENE", "FENCES", "WAITFLIP",
+         "CLSBANDS", "DLPLAY", "HUD", "FLIPREQ")
+S = build()
+MARKS = tuple(m for m in MARKS if m in S)
 
-cpc = CPC()
-cpc.run_frames(120)
-cpc.write_ram(0x4000, open(OUT + ".bin", "rb").read())
-cpc.set_pc(0x4000)
 
-# get to the top of a frame
-for _ in range(400000):
-    if cpc.pc == S[TOP]:
-        break
-    cpc.run_us(1)
-
-marks = {name: S[name] for name in MARKS}
-print("\none frame, microseconds, averaged over ten")
-total = {k: 0 for k in marks}
-frames, last, lastmark = 0, 0, None
-t = 0
-while frames < 10:
-    cpc.run_us(1)
-    t += 1
-    pc = cpc.pc
-    for name, addr in marks.items():
-        if pc == addr and name != lastmark:
+def measure(cpc, frames=10):
+    """Microseconds between each pair of marks, summed over some frames."""
+    marks = {S[n]: n for n in MARKS}
+    top = S["GLOOP"]
+    total = {n: 0 for n in MARKS}
+    done, last, lastmark, t, was = 0, 0, None, 0, top
+    while done < frames:
+        cpc.run_us(1)
+        t += 1
+        pc = cpc.pc
+        name = marks.get(pc)
+        if name is not None and name != lastmark:
             if lastmark is not None:
                 total[lastmark] += t - last
             lastmark, last = name, t
-            break
-    if pc == S[TOP]:
-        frames += 1
-for name in MARKS:
-    print("  %-8s %6d us" % (name, total[name] // 10))
-tot = sum(total.values()) // 10
-print("  %-8s %6d us   = %.1f frames a second" % ("total", tot, 1e6 / tot))
+        if pc == top and was != top:      # an interrupt can hold it there
+            done += 1
+        was = pc
+    return {n: total[n] // frames for n in MARKS}
+
+
+def show(title, r):
+    print("\n%s: one frame, microseconds, averaged over ten" % title)
+    for n in MARKS:
+        print("  %-9s %6d us" % (n, r[n]))
+    tot = sum(r.values())
+    work = tot - r["WAITFLIP"]
+    print("  %-9s %6d us   = %.1f frames a second   (%d us of work)"
+          % ("total", tot, 1e6 / tot, work))
+    return tot, work
+
+
+def park(cpc):
+    """Three machines where they can be seen, and held there."""
+    import shots
+    shots.hold_enemies(cpc, S, ((-300, -1500, 3, 1, 2, 1, 3, 8),      # a tank, close
+                                (500, -700, 8, 1, 1, 2, 15, 28),      # a scout
+                                (-700, -300, 3, 2, 2, 2, 4, 48)))     # a heavy
+
+
+def settle(cpc, n=3):
+    for _ in range(n):                    # let both buffers see the scene
+        run_to(cpc, S["FLIPREQ"])
+        run_to(cpc, S["GLOOP"])
+
+
+if __name__ == "__main__":
+    import shots
+    out = sys.argv[1] if len(sys.argv) > 1 else None
+    for name in ("quiet", "field", "busy"):
+        cpc = boot()
+        to_sector(cpc, S)
+        shots.hold_enemies(cpc, S)
+        if name == "field":
+            shots.place(cpc, S, 0, 0, 48)
+        if name == "busy":
+            park(cpc)
+        settle(cpc)
+        show(name, measure(cpc))
+        if out:
+            cpc.screenshot("%s-%s.png" % (out, name), scale=1, aspect=True)

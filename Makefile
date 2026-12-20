@@ -1,7 +1,8 @@
 RASM ?= rasm
 
-ENGINE = src/vec3d.asm src/line.asm src/render.asm src/cpc.asm src/gen_tab3d.inc
-GAME   = game/tank.asm game/flow.asm game/cockpit.asm game/text.asm game/font.inc
+ENGINE = src/vec3d.asm src/line.asm src/render.asm src/cpc.asm src/ram.asm src/gen_tab3d.inc
+GAME   = game/tank.asm game/flow.asm game/cockpit.asm game/text.asm game/font.inc \
+         game/world.asm game/enemy.asm game/shots.asm game/hud.asm game/sound.asm
 
 all: build/tank.bin
 
@@ -24,8 +25,17 @@ test: all build/vec3d.bin
 	python3 tools/t_tables.py
 	python3 tools/t_z80.py
 	python3 tools/t_line.py
-	python3 tools/t_hit.py
+	python3 tools/t_scene.py
+	python3 tools/t_play.py
 	python3 tools/t_flow.py
+	python3 tools/t_disc.py
+
+# a monkey at the controls for ten minutes; it takes a while
+soak: all
+	python3 tools/t_soak.py
+
+disc: all
+	python3 tools/mkdsk.py
 
 play: all
 	python3 tools/run_game.py
@@ -36,4 +46,4 @@ bench: all
 clean:
 	rm -rf build
 
-.PHONY: all test play bench clean
+.PHONY: all test soak disc play bench clean

@@ -5,7 +5,7 @@
 ;
 ; Two screens, #C000 and #8000.  `lbase` says which one is being drawn into:
 ; #00 for #C000, #C0 for #8000, which is simply what to add to the high byte
-; of an address out of ROWTAB.
+; of an address out of ROWL and ROWH.
 ; ---------------------------------------------------------------------------
 
 SETPAL                      ; sixteen pens and a border, straight to the gate array
@@ -61,39 +61,36 @@ clssp equ $+1
     ld sp,0
     ret
 
-; Only the rows that were drawn into need clearing, and in a scene that sits
-; around the horizon that is half the screen.  The stack pointer is the write
-; head again, so nothing inside the loop may touch the stack.
 ; Only the rectangle that was drawn into needs clearing.  The stack pointer
-; is the write head, so nothing inside may touch the stack; and the run of
-; pushes is unrolled and entered part way down, so a short row still costs
-; three microseconds for every two bytes instead of seven.
+; is the write head, so nothing inside may touch the stack -- and that
+; includes the clock interrupt, which is held off for the length of one row
+; and no longer.  The run of pushes is unrolled and entered part way down,
+; so a short row still costs four microseconds for every two bytes.
 CLSRECT                     ; the box (crx0,cry0) to (crx1,cry1), in the
     ld (clsbsp),sp          ; buffer lbase points at
     ld a,(cry0)
     ld c,a
     ld a,(cry1)
     sub c
-    jp c,CLBX
+    ret c
     inc a
     ld b,a                  ; how many rows
     ld a,(crx0)
     srl a                   ; two pixels to the byte
     ld e,a
-    ld (clbx0),a
     ld a,(crx1)
     srl a
     sub e
-    jp c,CLBX
+    ret c
     inc a                   ; how many bytes
     inc a
     srl a                   ; how many pushes, each of them two bytes
-    ld (clbn),a
+    ld d,a
     add a,a
-    ld (clbd),a
-    ld a,(clbn)
-    neg
-    add a,40
+    add a,e
+    ld (clbend),a           ; one past the last byte, counted from the left
+    ld a,40
+    sub d
     ld l,a
     ld h,0
     ld de,CLRUN
@@ -101,92 +98,354 @@ CLSRECT                     ; the box (crx0,cry0) to (crx1,cry1), in the
     ld (clbentry),hl        ; where to drop into the unrolled run
 CLBR
     ld l,c
-    ld h,0
-    add hl,hl
-    ld de,ROWTAB
-    add hl,de
+    ld h,ROWL/256
     ld a,(hl)
-    inc hl
+    inc h
     ld h,(hl)
     ld l,a
     ld a,(lbase)
     add a,h
     ld h,a
-clbx0 equ $+1
-    ld e,0
-    ld d,0
-    add hl,de               ; the first byte of the row
-clbd equ $+1
-    ld e,0
-    ld d,0
-    add hl,de               ; and one past the last
-    ld sp,hl
+clbend equ $+1
     ld de,0
+    add hl,de
+    ld de,0
+    di
+    ld sp,hl
 clbentry equ $+1
-    ld hl,0
-    jp (hl)
+    jp CLRUN
 CLRUN
     repeat 40
     push de
     rend
-    inc c
-    djnz CLBR
-CLBX
 clsbsp equ $+1
     ld sp,0
+    ei
+    inc c
+    djnz CLBR
     ret
 
-clbn    defb 0
 crx0    defb 0
 cry0    defb 0
 crx1    defb 0
 cry1    defb 0
 
-CLSBAND                     ; whatever this buffer was drawn on last time
-    ld a,(lbase)
-    or a
-    ld hl,BAND
-    jr z,CLB0
-    ld de,4
-    add hl,de
-CLB0
-    ld a,(hl)
-    ld (cry0),a
+; ---------------------------------------------------------------------------
+; The frame's own clear.  Each row of characters remembers, per buffer, the
+; span of columns that anything was drawn in -- every object folds the box it
+; was drawn in into the rows it covers -- and only those spans are blanked.
+; A scene seen through a slit is a wedge, wide at the horizon and narrow
+; above and below, and a single rectangle round it is mostly black already.
+;
+; Eight lines of a character row sit 2K apart, so the address is looked up
+; once a row and the seven lines under it are an add.
+;
+; The horizon never moves, so it is never redrawn: the one line it is on is
+; "cleared" to the horizon's own colour instead of to black.
+; ---------------------------------------------------------------------------
+BANDRESET                   ; nothing is drawn anywhere, in either buffer
+    ld hl,BANDS
+    ld b,96
+BRS1
+    ld (hl),255
     inc hl
-    ld a,(hl)
-    ld (cry1),a
+    ld (hl),0
     inc hl
-    ld a,(hl)
-    ld (crx0),a
-    inc hl
-    ld a,(hl)
-    ld (crx1),a
-    jp CLSRECT
-
-SAVEBAND                    ; what this buffer will need clearing next time
-    ld a,(lbase)
-    or a
-    ld hl,BAND
-    jr z,SVB0
-    ld de,4
-    add hl,de
-SVB0
-    ld a,(fymin)
-    ld (hl),a
-    inc hl
-    ld a,(fymax)
-    ld (hl),a
-    inc hl
-    ld a,(fxmin)
-    ld (hl),a
-    inc hl
-    ld a,(fxmax)
-    ld (hl),a
+    djnz BRS1
+    ld hl,BANDS
+    ld (bandc),hl           ; the table of the buffer at #C000 ...
+    ld hl,BANDS+64
+    ld (band8),hl           ; ... of the one at #8000 ...
+    ld hl,BANDS+128
+    ld (bandp),hl           ; ... and of the frame being worked out
+    ld (flbt),hl
     ret
 
-BAND    defb 0,LH-1,0,LW-1,0,LH-1,0,LW-1
+bandc   defw BANDS
+band8   defw BANDS+64
+bandp   defw BANDS+128
+flbt    defw BANDS+128      ; the table a box is folded into just now
+
+FLUSHBB                     ; fold the box just drawn in into the rows it covers
+    ld a,(dnear)
+    or a
+    jr z,FLB1
+    ld a,(clipx0)           ; cut by the near plane: it can be anywhere
+    ld (fxmin),a
+    ld a,(clipx1)
+    ld (fxmax),a
+    ld a,(clipy0)
+    ld (fymin),a
+    ld a,(clipy1)
+    ld (fymax),a
+FLB1
+    ld bc,(fxmin)           ; C = the first column, B = the last
+    ld a,b
+    sub c
+    ret c                   ; nothing was drawn
+    ld de,(fymin)
+    ld a,d
+    sub e
+    ret c
+    srl c
+    srl c                   ; four pixels to the word, which is what a push is
+    srl b
+    srl b
+    ld a,e
+    rrca
+    rrca
+    rrca
+    and 31
+    ld e,a                  ; the first row of characters
+    ld a,d
+    rrca
+    rrca
+    rrca
+    and 31
+    sub e
+    inc a
+    ld d,a                  ; and how many
+    ld hl,(flbt)
+    ld a,e
+    add a,a
+    add a,l
+    ld l,a
+FLB2
+    ld a,c
+    cp (hl)
+    jr nc,FLB3
+    ld (hl),a
+FLB3
+    inc l
+    ld a,(hl)
+    cp b
+    jr nc,FLB4
+    ld (hl),b
+FLB4
+    inc l
+    dec d
+    jr nz,FLB2
+    ret
+
+; This buffer's table says what was drawn in it two frames ago, and it is
+; emptied as it is read.  The table of the frame that has just been worked
+; out then becomes this buffer's -- that is what is about to be drawn in it
+; -- and the emptied one is handed on to the next frame.
+CLSBANDS                    ; blank what this buffer was drawn on last time
+    ld a,(lbase)
+    or a
+    ld hl,bandc
+    jr z,CBS0
+    ld hl,band8
+CBS0
+    ld e,(hl)
+    inc hl
+    ld d,(hl)               ; DE = this buffer's table
+    push de
+    ld bc,(bandp)
+    ld (hl),b
+    dec hl
+    ld (hl),c               ; the new frame's is this buffer's from now on
+    ld (flbt),bc            ; and the sights will be folded into it
+    ld (bandp),de
+    pop hl
+    ld a,(clipy0)
+    rrca
+    rrca
+    rrca
+    and 31
+    ld c,a                  ; the first row of characters in the window
+    ld a,(clipy1)
+    rrca
+    rrca
+    rrca
+    and 31
+    sub c
+    inc a
+    ld b,a                  ; and how many
+    ld a,c
+    add a,a
+    add a,l
+    ld l,a
+CBL
+    ld e,(hl)               ; the first word drawn in
+    ld (hl),255
+    inc l
+    ld d,(hl)               ; and the last
+    ld (hl),0
+    inc l
+    ld a,d
+    sub e
+    jr c,CBN                ; nothing was
+    inc a
+    push hl
+    push bc
+    ld b,a                  ; B = how many pushes
+    ld a,c
+    add a,a
+    add a,a
+    add a,a                 ; the row's first scan line
+    ld l,a
+    ld h,ROWL/256
+    ld a,(hl)
+    inc h
+    ld h,(hl)
+    ld l,a
+    ld a,(lbase)
+    add a,h
+    ld h,a
+    ld a,d
+    inc a
+    add a,a                 ; one past the last byte: two bytes to the word
+    ld e,a
+    ld d,0
+    add hl,de
+    ld a,40
+    sub b
+    ld e,a
+    ld ix,CLRUN2
+    add ix,de               ; where to drop into the run
+    ld a,(hzrow)
+    cp c
+    jr z,CBHZ
+    ld b,8
+    ld de,0
+    call CB8
+    jr CBD
+CBHZ                        ; the row the horizon runs through
+    ld a,(hzline)
+    or a
+    jr z,CBHZ1
+    ld b,a
+    ld de,0
+    call CB8
+CBHZ1
+    ld b,1
+    ld de,(hzfill)
+    call CB8
+    ld a,(hzline)
+    ld b,a
+    ld a,7
+    sub b
+    jr z,CBD
+    ld b,a
+    ld de,0
+    call CB8
+CBD
+    pop bc
+    pop hl
+CBN
+    inc c
+    djnz CBL
+    ret
+
+CB8                         ; B lines from HL down, each entered at IX
+    ld (cb8sp),sp
+CB8L
+    di
+    ld sp,hl
+    jp (ix)
+CLRUN2
+    repeat 40
+    push de
+    rend
+cb8sp equ $+1
+    ld sp,0
+    ei
+    ld a,h
+    add a,8
+    ld h,a
+    djnz CB8L
+    ret
+
+hzrow   defb #FF            ; the character row the horizon is in, if any
+hzline  defb 0              ; which of its eight lines
+hzfill  defw #C0C0          ; and what that line is made of
+
+; ---------------------------------------------------------------------------
+; A clock.  The gate array interrupts 300 times a second, six to a frame of
+; the display, and that is the only thing in the machine that says how long
+; a frame took to draw -- which the game has to know, or it runs at whatever
+; speed the scene happens to allow.
+;
+; The interrupt that falls inside the frame flyback is told apart from the
+; other five by looking at the flyback bit, and that one counts the fiftieth
+; of a second.  It also marks the one stretch of the frame in which nothing
+; is being shown: see FLIPREQ.
+; ---------------------------------------------------------------------------
+INTON
+    di
+    ld a,#C3
+    ld (#0038),a
+    ld hl,ISR
+    ld (#0039),hl
+    xor a
+    ld (flwait),a
+    im 1
+    ei
+    ret
+
+ISR
+    push af                 ; the flags too: this lands between any two
+    push hl                 ; instructions, a compare and its jump included
+    ld hl,iphase
+    inc (hl)
+    ld a,#F5
+    in a,(0)                ; port B of the PPI: bit 0 is the frame flyback
+    rra
+    jr c,ISR0
+    ld a,(hl)
+    cp 6
+    jr c,ISR1               ; (and if it is never seen, six is a frame anyway)
+ISR0
+    xor a
+    ld (hl),a               ; the first interrupt of the flyback
+    ld (flwait),a           ; whatever was asked to be shown is about to be
+    inc hl
+    inc (hl)                ; and a fiftieth of a second has gone by
+ISR1
+    pop hl
+    pop af
+    ei
+    ret
+
+iphase  defb 0              ; interrupts since the flyback began
+frames  defb 0
+flwait  defb 0              ; a buffer has been asked for and is not free yet
+
+; ---------------------------------------------------------------------------
+; FLIPREQ -- show what was just drawn, and turn to the other buffer.
+;
+; The CRTC takes its new address at the top of the next frame, whenever it
+; is told, so this does not wait.  What has to wait is the next thing that
+; writes to the buffer that was on show, because until the display has
+; finished with it, it still is.  It is free from the flyback after the
+; request -- or at once, if the request was made inside the flyback, when
+; nothing is being shown and the new address has not yet been taken.
+; WAITFLIP is that wait, and the frame spends it doing the next frame's
+; arithmetic instead of doing nothing.
+; ---------------------------------------------------------------------------
+FLIPREQ
+    di
+    call FLIP
+    ld a,(iphase)
+    or a
+    jr z,FLR1               ; inside the flyback: the other buffer is free now
+    ld a,1
+FLR1
+    ld (flwait),a
+    ei
+    ret
+
+WAITFLIP
+    ld a,(flwait)
+    or a
+    jr nz,WAITFLIP
+    ret
 
 ; --- the keyboard, straight off the PPI ---------------------------------
+; Only the rows that have a key the game uses on them are read: the cursor
+; keys are on rows 0 and 1, P on 3, space on 5, ESC on 8, the stick on 9.
 KEYSCAN
     ld bc,#F782             ; port A out, so the PSG can be told a register
     out (c),c
@@ -198,23 +457,29 @@ KEYSCAN
     out (c),c
     ld bc,#F792             ; port A in, to read the row back
     out (c),c
-    ld hl,KEYS
-    ld a,#40
+    ld hl,KROWS
 KSL
-    ld b,#F6
-    ld c,a
-    out (c),c
+    ld a,(hl)
+    or a
+    jr z,KSX
+    inc hl
+    ld e,a
+    and 15
+    add a,KEYS&255
+    ld c,a                  ; where that row is kept (KEYS does not straddle
+    ld b,#F6                ; a page: see the assert below)
+    out (c),e
     ld b,#F4
     in a,(c)
-    ld (hl),a
-    inc hl
-    ld a,c
-    inc a
-    cp #4A
-    jr nz,KSL
+    ld b,KEYS>>8
+    ld (bc),a
+    jr KSL
+KSX
     ld bc,#F782
     out (c),c
     ret
+
+KROWS   defb #40,#41,#43,#45,#48,#49,0
 
 WAITVS                      ; hold until the frame flies back
     ld b,#F5
@@ -253,6 +518,8 @@ SCRINIT                     ; mode 0, no ROM in the way, both screens blank
     call CLS
     xor a
     ld (lbase),a
-    ret
+    call BANDRESET
+    jp V3INIT
 
-KEYS    defs 10
+KEYS    defs 10,#FF
+    assert (KEYS&255) < 246

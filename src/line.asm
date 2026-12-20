@@ -3,10 +3,13 @@
 ;
 ; Mode 0 is the choice that makes the inner loop cheap: 160 across means every
 ; screen coordinate fits in a byte, so the whole Bresenham runs in 8 bits.  A
-; pixel is two bits in each of four nibble positions, and the byte to write is
-; simply `posmask AND penmask` -- where `posmask` is #AA for the left pixel of
-; a byte and #55 for the right, and `rrc` turns one into the other and sets
-; carry exactly when it is time to step to the next byte.
+; pixel is two bits in each of four nibble positions, and a byte holds a left
+; pixel and a right one.
+;
+; The loops are unrolled by that pair.  Nothing in them works out which half
+; of the byte it is in: there is a piece of code for the left pixel and a
+; piece for the right, each ORing in a constant, and the constant is patched
+; into the code when the pen changes -- once an object, not once a pixel.
 ; ---------------------------------------------------------------------------
 
 LW      equ 160                 ; the screen
@@ -22,30 +25,29 @@ clipy1  defw LH-1
 
 ; --- penmask: the bits of a pen value, in both pixel positions --------------
 ; pen bit 0 lives in bits 7 and 6, bit 1 in 3 and 2, bit 2 in 5 and 4,
-; bit 3 in 1 and 0.  AND it with a posmask and you have one pixel.
+; bit 3 in 1 and 0.  AND it with #AA and you have the left pixel.
 PENTAB
     defb #00,#C0,#0C,#CC,#30,#F0,#3C,#FC
     defb #03,#C3,#0F,#CF,#33,#F3,#3F,#FF
 
 ; ---------------------------------------------------------------------------
-; MKROWS -- fill ROWTAB with the address of x=0 on each of the 200 lines.
-; Eight interleaved bands of 80 bytes; working it out once beats working it
-; out per line, and 400 bytes is cheap.
+; MKROWS -- fill ROWL and ROWH with the address of x=0 on each of the 200
+; lines.  Eight interleaved bands of 80 bytes; working it out once beats
+; working it out per line.
 ; ---------------------------------------------------------------------------
 MKROWS
-    ld hl,ROWTAB
+    ld hl,ROWL
     ld de,#C000
     ld b,25
 MKROW
     push de
     ld c,8
 MKLIN
-    ld a,e
-    ld (hl),a
-    inc hl
-    ld a,d
-    ld (hl),a
-    inc hl
+    ld (hl),e
+    inc h
+    ld (hl),d
+    dec h
+    inc l
     ld a,d
     add a,8                 ; down one line is up 2K
     ld d,a
@@ -62,11 +64,10 @@ MKROW1
     ret
 
 ; ---------------------------------------------------------------------------
-; NEXTLINE / PREVLINE -- HL one scan line down, or up.  A is the only other
-; register touched, which is why the inner loops can call them for free.
+; DOWNLINE / UPLINE -- HL one scan line down, or up.  A is the only other
+; register touched.  Macros, because the loops that use them step a line
+; every pixel or nearly, and a call and a return would be a third of the cost.
 ; ---------------------------------------------------------------------------
-; and as macros, for the loop that steps a line every single pixel: there the
-; call and the return are a fifth of the whole cost.
     macro DOWNLINE
     ld a,h
     add a,8
@@ -102,220 +103,447 @@ MKROW1
 @ul
     mend
 
-NEXTLINE
-    ld a,h
-    add a,8
-    ld h,a
-    and #38
-    ret nz                  ; still inside the character row
-    ld a,h
-    sub #40
-    ld h,a
-    ld a,l
-    add a,80
-    ld l,a
-    ret nc
-    inc h
-    ret
-
-PREVLINE
-    ld a,h
-    sub 8
-    ld h,a
-    and #38
-    cp #38
-    ret nz
-    ld a,h
-    add a,#40
-    ld h,a
-    ld a,l
-    sub 80
-    ld l,a
-    ret nc
-    dec h
+; ---------------------------------------------------------------------------
+; SETPEN -- make A the pen mask the line loops draw in.
+; Ten constants in the code, five for each half of a byte.
+; ---------------------------------------------------------------------------
+SETPEN
+    ld (lpen),a
+    ld (lpenin),a
+    ld c,a
+    and #AA
+    ld (lpl1),a
+    ld (lpl2),a
+    ld (lpl3),a
+    ld (lpl4),a
+    ld (lpl5),a
+    ld a,c
+    and #55
+    ld (lpr1),a
+    ld (lpr2),a
+    ld (lpr3),a
+    ld (lpr4),a
+    ld (lpr5),a
     ret
 
 ; ---------------------------------------------------------------------------
 ; LINE -- draw from (lx0,ly0) to (lx1,ly1) in pen mask lpen.
-; Both ends must already be inside the window; CLIPLINE sees to that.
+; Both ends must already be inside the screen; CLIPLINE sees to that.
+;
+; LINER is the same with the ends in registers: L,H = x0,y0 and E,D = x1,y1.
+; LINEQ is LINER for a caller that has already called SETPEN.
+;
+; There are four loops, x major and y major, each going down and going up,
+; and every pixel in every one of them is followed by its step and its error
+; update -- so a loop of n pixels needs no special case for the last.  The x
+; major loops take the pixels a byte at a time, left then right; a line that
+; ends on a left pixel has that one drawn by LTAIL, whose address is put on
+; the stack before the loop is entered so that the loop's own return goes
+; through it.
 ; ---------------------------------------------------------------------------
-LINE
-    ld a,(lx0)
-    ld l,a
-    ld a,(ly0)
-    ld h,a
-    ld a,(lx1)
-    ld e,a
-    ld a,(ly1)
-    ld d,a
-    ld a,l
-    cp e
-    jr c,LNORD
-    ex de,hl                ; draw left to right, always
-LNORD
-    ld a,h
-    ld (lsy),a              ; the starting row
-    ld a,l
-    ld (lsx),a
-    ld a,e
-    sub l
-    ld (ldx),a              ; dx, never negative
-    ld c,a
-    ld a,d
-    sub h
-    jr nc,LNDOWN
-    neg
-    ld b,a                  ; |dy|
-    ld hl,PREVLINE
-    ld (lstep1),hl
-    ld hl,LYUP
-    jr LNDIR
-LNDOWN
-    ld b,a
-    ld hl,NEXTLINE
-    ld (lstep1),hl
-    ld hl,LYDN
-LNDIR
-    ld (lymaj),hl
-    ld a,b
-    ld (ldy),a
-    ; --- the screen address and the pixel mask ---
-    ld a,(lsy)
-    ld l,a
-    ld h,0
-    add hl,hl               ; two bytes an entry, and 199*2 does not fit in A
-    ld de,ROWTAB
-    add hl,de
+    macro LNADDR            ; E = x, H = y  ->  HL = where that pixel lives
+    ld l,h
+    ld h,ROWL/256
     ld a,(hl)
-    inc hl
+    inc h
     ld h,(hl)
     ld l,a
+    ld a,e
+    srl a                   ; two pixels to the byte
+    add a,l
+    ld l,a
     ld a,(lbase)            ; #00 draws to #C000, #C0 to #8000
-    add a,h
+    adc a,h
     ld h,a
-    ld a,(lsx)
-    srl a                   ; carry says which pixel of the byte ...
-    ld e,a
-    ld d,0
-    ld a,#AA
-    jr nc,LNPOS
-    ld a,#55
-LNPOS                       ; ... so settle it before add hl,de eats the carry
-    add hl,de
-    ld d,a                  ; D = posmask
+    mend
+
+LINE
+    ld hl,(lx0)
+    ld de,(lx1)
+LINER
     ld a,(lpen)
-    ld e,a                  ; E = penmask
-    ; --- which way round is the loop? ---
-    ld a,(ldy)
-    ld b,a
-    ld a,(ldx)
-    cp b
-    jp c,LYMAJOR
-    ; ---- x major ----
-    or a
-    jr z,LDOT
-    ld b,a                  ; B = dx steps
-    srl a
-    ld c,a                  ; err = dx/2
-    ld a,(ldy)
-    ld (lxmdy),a
-    ld a,(ldx)
-    ld (lxmdx),a
-LXMAJ
+lpenin equ $+1
+    cp 0
+    jr z,LINEQ
+    push hl
+    push de
+    call SETPEN
+    pop de
+    pop hl
+LINEQ
+    ld a,e
+    sub l
+    jp z,LVERT              ; straight up and down has a loop of its own
+    jr nc,LN1
+    ex de,hl                ; draw left to right, always
+    neg
+LN1
+    ld c,a                  ; C = dx, never negative
     ld a,d
-    and e
-    or (hl)
-    ld (hl),a
-    rrc d
-    jr nc,LXM1
-    inc hl
-LXM1
+    sub h
+    jp c,LNUP               ; the right end is higher up the screen
+    ld b,a                  ; B = dy
+    cp c
+    jr z,LXD
+    jp nc,LYD
+    ; ---- x major, going down ----
+LXD
     ld a,c
-lxmdy equ $+1
-    sub 0
-    jr nc,LXM2
-lxmdx equ $+1
-    add a,0
+    or a
+    jp z,LDOT               ; no length at all
+    bit 0,e                 ; does it end on a left pixel?
+    jr nz,LXD1
+    ld de,LTAIL
+    push de
+LXD1
+    ld d,b                  ; D = what the error loses a pixel
+    ld e,l
+    LNADDR
+    ld a,e                  ; the column it starts in
+    ld e,c                  ; E = what it gets back when it steps a line
+    rra
+    jr c,LXD2
+    ld a,c
+    inc a
+    srl a
+    ld b,a                  ; whole bytes; an odd pixel is LTAIL's
+    srl c                   ; the error starts at half way
+    jp LXDE
+LXD2
+    ld a,c                  ; a right pixel first, then whole bytes
+    srl a
+    inc a
+    ld b,a
+    srl c
+    jp LXDO
+
+LXDE
+    ld a,(hl)
+lpl1 equ $+1
+    or 0
+    ld (hl),a
+    ld a,c
+    sub d
+    jr c,LXDS1
     ld c,a
-lstep1 equ $+1
-    call NEXTLINE
-    djnz LXMAJ
-    jr LDOT
-LXM2
+LXDO
+    ld a,(hl)
+lpr1 equ $+1
+    or 0
+    ld (hl),a
+    inc hl
+    ld a,c
+    sub d
+    jr c,LXDS2
     ld c,a
-    djnz LXMAJ
-LDOT
-    ld a,d                  ; the far end, which the loop stops short of
-    and e
-    or (hl)
+    djnz LXDE
+    ret
+LXDS1
+    add a,e
+    ld c,a
+    DOWNLINE
+    jp LXDO
+LXDS2
+    add a,e
+    ld c,a
+    DOWNLINE
+    djnz LXDE
+    ret
+
+; ---- straight up and down --------------------------------------------------
+; The camera only yaws, so every upright edge of every box and column is
+; exactly this, and up close they are the longest lines in the frame.  There
+; is no error term to carry, and a character row's eight lines sit exactly
+; 2K apart: eight pixels are eight ORs and eight adds, and only then is there
+; anything to work out.  Under ten microseconds a pixel, against twenty-six.
+LVERT
+    ld a,d
+    sub h
+    jp z,LDOT
+    jr nc,LV1
+    ex de,hl
+    neg
+LV1                         ; H = the upper end, A = how many pixels less one
+    inc a
+    ld b,a
+    ld a,h
+    and 7
+    ld c,a                  ; C = which line of its character row it starts on
+    push bc
+    ld e,l
+    LNADDR
+    ld a,(lpenin)
+    bit 0,e
+    jr nz,LV2
+    and #AA
+    jr LV3
+LV2
+    and #55
+LV3
+    pop bc
+    ld e,a
+    ld a,c
+    ld c,e                  ; C = the pixel, A = the line it starts on
+    ld de,#0800
+    or a
+    jr z,LVF0
+    neg
+    add a,8                 ; how many lines are left of this character row
+    cp b
+    jr nc,LVT1              ; it ends inside it
+    ld d,a
+    ld a,b
+    sub d
+    ld b,d
+    ld d,8                  ; (DE is #0800 again)
+    ex af,af'               ; what is left after the first row
+LVH
+    ld a,(hl)
+    or c
+    ld (hl),a
+    add hl,de
+    djnz LVH
+    ld a,l
+    add a,80
+    ld l,a
+    ld a,h
+    adc a,#C0               ; back up eight lines and on one character row
+    ld h,a
+    ex af,af'
+    jr LVF
+LVF0
+    ld a,b
+LVF                         ; A = how many are left, at the top of a row
+    ld b,a
+    and 7
+    ex af,af'               ; the odd ones are for the end
+    ld a,b
+    rrca
+    rrca
+    rrca
+    and 31
+    jr z,LVT0
+    ld b,a
+LVB
+    repeat 8
+    ld a,(hl)
+    or c
+    ld (hl),a
+    add hl,de
+    rend
+    ld a,l
+    add a,80
+    ld l,a
+    ld a,h
+    adc a,#C0
+    ld h,a
+    djnz LVB
+LVT0
+    ex af,af'
+    or a
+    ret z
+    ld b,a
+LVT1
+LVT
+    ld a,(hl)
+    or c
+    ld (hl),a
+    add hl,de
+    djnz LVT
+    ret
+
+LTAIL                       ; the last pixel of a line that ends on a left one
+    ld a,(hl)
+lpl5 equ $+1
+    or 0
     ld (hl),a
     ret
-    ; ---- y major: one of two loops, so the line step can be inline ----
-LYMAJOR
-    ld a,b                  ; B already holds |dy|, the step count
-    srl a
-    ld c,a                  ; err = dy/2
-    ld a,(ldx)
-    ld (lymdx1),a
-    ld (lymdx2),a
-    ld a,(ldy)
-    ld (lymdy1),a
-    ld (lymdy2),a
-lymaj equ $+1
-    jp LYDN
 
-LYDN
-    ld a,d
-    and e
-    or (hl)
+LDOT                        ; a line with no length: L,H is the pixel
+    ld e,l
+    LNADDR
+    bit 0,e
+    jr z,LTAIL
+    ld a,(hl)
+lpr5 equ $+1
+    or 0
+    ld (hl),a
+    ret
+
+    ; ---- y major, going down ----
+LYD
+    ld d,c                  ; D = dx, what the error loses a line
+    ld e,l
+    LNADDR
+    ld a,e
+    ld e,b                  ; E = dy, what it gets back when it steps a column
+    ld c,b
+    srl c
+    inc b                   ; pixels, both ends counted
+    rra
+    jr c,LYDR
+LYDL
+    ld a,(hl)
+lpl3 equ $+1
+    or 0
     ld (hl),a
     DOWNLINE
     ld a,c
-lymdx1 equ $+1
-    sub 0
-    jr nc,LYDN2
-lymdy1 equ $+1
-    add a,0
+    sub d
+    jr c,LYDLS
     ld c,a
-    rrc d
-    jr nc,LYDN3
+    djnz LYDL
+    ret
+LYDLS
+    add a,e
+    ld c,a
+    djnz LYDR
+    ret
+LYDR
+    ld a,(hl)
+lpr3 equ $+1
+    or 0
+    ld (hl),a
+    DOWNLINE
+    ld a,c
+    sub d
+    jr c,LYDRS
+    ld c,a
+    djnz LYDR
+    ret
+LYDRS
+    add a,e
+    ld c,a
     inc hl
-LYDN3
-    djnz LYDN
-    jp LDOT
-LYDN2
-    ld c,a
-    djnz LYDN
-    jp LDOT
+    djnz LYDL
+    ret
 
-LYUP
-    ld a,d
-    and e
-    or (hl)
+    ; ---- and the same two, going up ----
+LNUP
+    neg
+    ld b,a                  ; B = |dy|
+    cp c
+    jr z,LXU
+    jp nc,LYU
+LXU
+    bit 0,e
+    jr nz,LXU1
+    ld de,LTAIL
+    push de
+LXU1
+    ld d,b
+    ld e,l
+    LNADDR
+    ld a,e
+    ld e,c
+    rra
+    jr c,LXU2
+    ld a,c
+    inc a
+    srl a
+    ld b,a
+    srl c
+    jp LXUE
+LXU2
+    ld a,c
+    srl a
+    inc a
+    ld b,a
+    srl c
+    jp LXUO
+
+LXUE
+    ld a,(hl)
+lpl2 equ $+1
+    or 0
+    ld (hl),a
+    ld a,c
+    sub d
+    jr c,LXUS1
+    ld c,a
+LXUO
+    ld a,(hl)
+lpr2 equ $+1
+    or 0
+    ld (hl),a
+    inc hl
+    ld a,c
+    sub d
+    jr c,LXUS2
+    ld c,a
+    djnz LXUE
+    ret
+LXUS1
+    add a,e
+    ld c,a
+    UPLINE
+    jp LXUO
+LXUS2
+    add a,e
+    ld c,a
+    UPLINE
+    djnz LXUE
+    ret
+
+LYU
+    ld d,c
+    ld e,l
+    LNADDR
+    ld a,e
+    ld e,b
+    ld c,b
+    srl c
+    inc b
+    rra
+    jr c,LYUR
+LYUL
+    ld a,(hl)
+lpl4 equ $+1
+    or 0
     ld (hl),a
     UPLINE
     ld a,c
-lymdx2 equ $+1
-    sub 0
-    jr nc,LYUP2
-lymdy2 equ $+1
-    add a,0
+    sub d
+    jr c,LYULS
     ld c,a
-    rrc d
-    jr nc,LYUP3
+    djnz LYUL
+    ret
+LYULS
+    add a,e
+    ld c,a
+    djnz LYUR
+    ret
+LYUR
+    ld a,(hl)
+lpr4 equ $+1
+    or 0
+    ld (hl),a
+    UPLINE
+    ld a,c
+    sub d
+    jr c,LYURS
+    ld c,a
+    djnz LYUR
+    ret
+LYURS
+    add a,e
+    ld c,a
     inc hl
-LYUP3
-    djnz LYUP
-    jp LDOT
-LYUP2
-    ld c,a
-    djnz LYUP
-    jp LDOT
+    djnz LYUL
+    ret
 
 ; ---------------------------------------------------------------------------
 ; MULDIV -- (mda * mdb) / mdc, all three signed 16, quotient in HL.
-; Used only where a line crosses the edge of the screen, so a few hundred
-; microseconds is a price worth paying for an exact crossing.
+;
+; The middle one must not be bigger than the last, which is what a clipper
+; always has: how far it is to the boundary, over how far it is to the other
+; end.  Then the quotient cannot be bigger than mda, and one loop over the
+; bits of mda does the multiply and the divide together: the remainder
+; doubles and takes mdb in when a bit comes out, and gives up mdc whenever it
+; can, at most twice.  The quotient goes into the bits mda leaves behind.
+;
+; Half the cost of a 16 by 16 followed by a 32 by 16, and when mda fits a
+; byte -- most crossings on a screen 160 wide -- half as much again.
 ; ---------------------------------------------------------------------------
 ABSHL                       ; |HL|, and A says whether it was negated
     bit 7,h
@@ -323,109 +551,91 @@ ABSHL                       ; |HL|, and A says whether it was negated
     xor a
     ret
 ABSN
-    ld a,l
-    cpl
+    xor a
+    sub l
     ld l,a
-    ld a,h
-    cpl
+    sbc a,a
+    sub h
     ld h,a
-    inc hl
     ld a,1
     ret
 
 MULDIV
-    ld hl,(mda)
-    call ABSHL
-    ld (mda),hl
-    ld c,a
-    ld hl,(mdb)
-    call ABSHL
-    ld (mdb),hl
-    xor c
-    ld c,a
     ld hl,(mdc)
     call ABSHL
-    ld (mdc),hl
+    ld c,a
+    ex de,hl                ; DE = |c|
+    ld a,d
+    or e
+    jr z,MDBIG              ; a zero divisor means a degenerate edge
+    ld hl,(mdb)
+    call ABSHL
+    xor c
+    ld c,a
+    push hl
+    ld hl,(mda)
+    call ABSHL
     xor c
     ld (mdneg),a
-    ; 16 by 16 into 32: the product shifts up through the multiplier's own
-    ; register pair, so no third pair is needed to hold it.
-    ld bc,(mda)
-    ld de,(mdb)
-    ld hl,0
+    pop bc                  ; BC = |b|
+    ld a,h
+    or a
     ld a,16
-MDMUL
+    jr nz,MDGO
+    ld h,l                  ; nothing in the top byte: start half way down
+    ld l,0
+    ld a,8
+MDGO
+    push ix
+    push hl
+    pop ix                  ; IX = |a|, and the quotient as it forms
+    ld hl,0                 ; HL = the remainder
+MDL
     add hl,hl
-    rl e
-    rl d
-    jr nc,MDMUL1
+    add ix,ix
+    jr nc,MD1
     add hl,bc
-    jr nc,MDMUL1
-    inc de
-MDMUL1
+MD1
+    sbc hl,de
+    jr nc,MD2
+    add hl,de
+    jr MD4
+MD2
+    inc ix
+    sbc hl,de
+    jr nc,MD3
+    add hl,de
+    jr MD4
+MD3
+    inc ix
+MD4
     dec a
-    jr nz,MDMUL
-    ; 32 by 16: the dividend shifts out of DE:HL and the quotient shifts into
-    ; the bits it leaves behind.
-    ld bc,(mdc)
-    ld a,b
-    or c
-    jr z,MDBIG              ; a zero divisor means a degenerate edge
-    ld a,d
-    cp b
-    jr c,MDDIV
-    jr nz,MDBIG
-    ld a,e
-    cp c
-    jr nc,MDBIG             ; the quotient would not fit in sixteen bits
-MDDIV
-    ld a,16
-    ld (mdn),a
-MDLOOP
-    add hl,hl
-    rl e
-    rl d
-    ld a,e
-    sub c
-    ld e,a
-    ld a,d
-    sbc a,b
-    ld d,a
-    jr nc,MDSET
-    ld a,e
-    add a,c
-    ld e,a
-    ld a,d
-    adc a,b
-    ld d,a
-    jr MDNEXT
-MDSET
-    inc l
-MDNEXT
-    ld a,(mdn)
-    dec a
-    ld (mdn),a
-    jr nz,MDLOOP
+    jr nz,MDL
+    push ix
+    pop hl
+    pop ix
 MDSIGN
     ld a,(mdneg)
     or a
     ret z
-    ld a,l
-    cpl
+    xor a
+    sub l
     ld l,a
-    ld a,h
-    cpl
+    sbc a,a
+    sub h
     ld h,a
-    inc hl
     ret
 MDBIG
     ld hl,#7FFF
-    jr MDSIGN
+    ret
 
 ; ---------------------------------------------------------------------------
 ; CLIPLINE -- clip a 16-bit segment to the window, then draw what is left.
 ; Cohen and Sutherland: throw away what is trivially outside, accept what is
 ; trivially inside, and walk the remaining ends onto the boundary.
+;
+; CLIPLC is the same for a caller that already knows both outcodes.
+; CLIPLINET also folds what it draws into the box that is cleared next frame.
 ; ---------------------------------------------------------------------------
 CLOC                        ; HL -> an (x,y) pair of words; A = its outcode
     ld c,0
@@ -495,6 +705,14 @@ CLSW1
     ld (coc0),hl
     ret
 
+CLIPLINET
+    ld a,1
+    ld (cltrk),a
+    call CLIPLINE
+    xor a
+    ld (cltrk),a
+    ret
+
 CLIPLINE
     ld hl,cx0
     call CLOC
@@ -502,6 +720,7 @@ CLIPLINE
     ld hl,cx1
     call CLOC
     ld (coc1),a
+CLIPLC
 CLOOP
     ld hl,(coc0)            ; L = one outcode, H = the other
     ld a,l
@@ -524,20 +743,142 @@ CLDO
 
 CLDRAW
     ld a,(cx0)
-    ld (lx0),a
+    ld l,a
     ld a,(cy0)
-    ld (ly0),a
-    call TRKB               ; what to clear next time is what we draw now
-    ld a,(cx0)
-    call TRKX
+    ld h,a
     ld a,(cx1)
-    ld (lx1),a
+    ld e,a
     ld a,(cy1)
-    ld (ly1),a
-    call TRKB
-    ld a,(cx1)
+    ld d,a
+cltrk equ $+1
+    ld a,0
+    or a
+    jr z,CLDR1
+    ld a,l
     call TRKX
-    jp LINE
+    ld a,e
+    call TRKX
+    ld a,h
+    call TRKB
+    ld a,d
+    call TRKB
+CLDR1
+    ld a,(dlon)
+    or a
+    jp z,LINER
+; fall through
+
+; ---------------------------------------------------------------------------
+; The display list.  A frame is worked out before it is drawn: every line of
+; it, already clipped, goes into a list -- four bytes, the two ends -- and the
+; list is played into the buffer in one go.  Working it out touches no screen
+; memory, so it can be done while the buffer is still on show.
+; ---------------------------------------------------------------------------
+EMIT                        ; L,H = one end, E,D = the other
+    ld bc,(dlp)
+    ld a,b
+    cp DLEND/256
+    ret nc                  ; the list is full: the line is not drawn
+    ld a,l
+    ld (bc),a
+    inc bc
+    ld a,h
+    ld (bc),a
+    inc bc
+    ld a,e
+    ld (bc),a
+    inc bc
+    ld a,d
+    ld (bc),a
+    inc bc
+    ld (dlp),bc
+    ret
+
+EMITPEN                     ; the lines from here on are in pen mask A
+    ld (dlpen),a
+    ld bc,(dlp)
+    ld e,a
+    ld a,#FE
+    ld (bc),a
+    inc bc
+    ld a,e
+    ld (bc),a
+    inc bc
+    ld (dlp),bc
+    ret
+
+DLRESET                     ; an empty list
+    ld hl,DLIST
+    ld (dlp),hl
+    ld a,#FF
+    ld (dlpen),a            ; no pen yet: the first thing listed names one
+    ret
+
+DLPLAY                      ; draw the list
+    ld hl,(dlp)
+    ld (hl),#FF
+    ld hl,DLIST
+DLP1
+    ld a,(hl)
+    cp #FE
+    jr nc,DLP2
+    ld c,a
+    inc hl
+    ld b,(hl)
+    inc hl
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    inc hl
+    push hl
+    ld h,b
+    ld l,c
+    call LINEQ
+    pop hl
+    jr DLP1
+DLP2
+    ret nz                  ; #FF: the end
+    inc hl
+    ld a,(hl)
+    inc hl
+    push hl
+    call SETPEN
+    pop hl
+    jr DLP1
+
+dlp     defw DLIST
+dlpen   defb #FF
+dlon    defb 0              ; nonzero while lines are listed and not drawn
+
+TRKX                        ; A = a column that is about to be drawn on
+    push hl
+    ld hl,fxmin
+    cp (hl)
+    jr nc,TRX1
+    ld (hl),a
+TRX1
+    inc hl
+    cp (hl)
+    jr c,TRX2
+    ld (hl),a
+TRX2
+    pop hl
+    ret
+
+TRKB                        ; A = a row that is about to be drawn on
+    push hl
+    ld hl,fymin
+    cp (hl)
+    jr nc,TRK1
+    ld (hl),a
+TRK1
+    inc hl
+    cp (hl)
+    jr c,TRK2
+    ld (hl),a
+TRK2
+    pop hl
+    ret
 
 ; walk end 0 onto the boundary it is outside of
 CLIP0
@@ -612,10 +953,6 @@ lx1     defb 0
 ly1     defb 0
 lpen    defb 0
 lbase   defb 0
-lsx     defb 0
-lsy     defb 0
-ldx     defb 0
-ldy     defb 0
 cx0     defw 0
 cy0     defw 0
 cx1     defw 0
@@ -626,6 +963,8 @@ ctmp    defw 0
 mda     defw 0
 mdb     defw 0
 mdc     defw 0
-mdneg  defb 0
-mdn     defb 0
-ROWTAB  defs 400
+mdneg   defb 0
+fxmin   defb 255                ; the box an object is drawn in: columns ...
+fxmax   defb 0
+fymin   defb 255                ; ... and rows
+fymax   defb 0

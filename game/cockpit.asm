@@ -54,6 +54,8 @@ WIDEN                       ; let the clipper see the whole screen
     ld (clipx1),hl
     ld hl,LH-1
     ld (clipy1),hl
+    ld a,1
+    ld (vwide),a
     ret
 
 NARROW                      ; and put it back to the slit
@@ -69,6 +71,12 @@ NARROW                      ; and put it back to the slit
     ld (vpcx),hl
     ld hl,VWCY
     ld (vpcy),hl
+    ld a,VWCY>>3            ; the clear puts the horizon back where it rubs
+    ld (hzrow),a            ; it out
+    ld a,VWCY&7
+    ld (hzline),a
+    xor a
+    ld (vwide),a
     ret
 
 ; --- the hull ---------------------------------------------------------------
@@ -98,6 +106,7 @@ HULLART
     defb SCX1+2,SCY0-2, SCX1+2,SCY1+2, 5
     defb SCX1+2,SCY1+2, SCX0-2,SCY1+2, 5
     defb SCX0-2,SCY1+2, SCX0-2,SCY0-2, 5
+    defb VX0,VWCY,  VX1,VWCY,    1        ; and the horizon, which never moves
     defb #FF
 
 SCX0    equ 108             ; the scanner glass
@@ -111,23 +120,6 @@ SCR     equ 20
 TXT_SCORE   defb "SCORE",0
 TXT_HULL    defb "HULL",0
 TXT_SCAN    defb "SCAN",0
-
-SETBAND                     ; this buffer needs nothing outside the slit cleared
-    ld a,(lbase)
-    or a
-    ld hl,BAND
-    jr z,SB0
-    ld de,4
-    add hl,de
-SB0
-    ld (hl),VY0
-    inc hl
-    ld (hl),VY1
-    inc hl
-    ld (hl),VX0
-    inc hl
-    ld (hl),VX1
-    ret
 
 COCKPIT                     ; into whichever buffer lbase points at
     call WIDEN
@@ -148,5 +140,27 @@ COCKPIT                     ; into whichever buffer lbase points at
     ld c,SCY0-12
     ld hl,TXT_SCAN
     call PUTAT
-    call SETBAND
+    ld a,(objkind)          ; what the orders count, and the figure after it
+    add a,a
+    ld e,a
+    ld d,0
+    ld hl,OBLAB
+    add hl,de
+    ld a,(hl)
+    inc hl
+    ld h,(hl)
+    ld l,a
+    ld a,(PENTAB+6)
+    ld b,8
+    ld c,178
+    call PUTAT
+    ld a,(objkind)
+    cp OB_DEFEND
+    jr nz,CK1
+    ld a,(PENTAB+6)
+    ld b,8
+    ld c,187
+    ld hl,T_BEACON
+    call PUTAT
+CK1
     jp NARROW
