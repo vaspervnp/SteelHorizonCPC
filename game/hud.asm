@@ -314,7 +314,9 @@ PN2
     djnz PN2
     ret
 
+    RAM
 pshadow defs 2*PSSZ         ; per buffer: the figures it is showing
+    ENDRAM
 pippen  defb 0
 hlock   defb 0
 
@@ -461,6 +463,8 @@ RCN1
     neg
     ret
 
+    RAM
 rdold   defs 2*RDSZ         ; per buffer: the dots it is showing
+    ENDRAM
 rdp     defw 0
 rswp    defb 0

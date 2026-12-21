@@ -46,6 +46,25 @@ NBANDS  equ 25
 DLIST   defs 2048
 DLEND   equ DLIST+2048-8
 
+; What is left under the stack is for whatever else starts as nought and has
+; no need to be in the file: the objects, what is kept about each machine and
+; each shell, and the panel's memory of itself.  Each is declared where it is
+; used, between RAM and ENDRAM, and lands here; START clears the lot.  The
+; stack has never been seen to go deeper than 48 bytes, and is left 128.
+RAMVARS equ #0E00
+RAMLIM  equ #0F80
+ramat = RAMVARS
+    macro RAM
+codeat = $
+    org ramat
+    nocode
+    mend
+    macro ENDRAM
+ramat = $
+    org codeat
+    code
+    mend
+
 STACK   equ #1000           ; the stack sits on top of all of that ...
 
 ; ... and above the stack, the map of what stands where: the battlefield in

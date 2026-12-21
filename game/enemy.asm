@@ -42,7 +42,9 @@ E_COOL  equ 3               ; thinks until it may fire, or come in
 E_NEAR  equ 4               ; which other machines are near it: see ENNEAR
 E_MODE  equ 5               ; a Scout: 0 circling, 1 turning in to fire;
                             ; the rest: thinks left of looking for a shot
-E_TIM   equ 6
+E_TIM   equ 6               ; a Drone: thinks spent turning; the Dreadnought:
+                            ; which think in three; a Tank or a Heavy: 1 if
+                            ; the last think found its quarry dead ahead
 E_BLAST equ E_TIM           ; coming apart, it has no more use for that
 E_AVOID equ 7               ; going round something: see ENTHINK
 E_VYAW  equ 8               ; the heading its step was worked out for, and
@@ -54,7 +56,9 @@ E_VZ    equ 13
 E_SPEED equ 15
 ESZ     equ 16
 
+    RAM
 ESTATE  defs NENEMY*ESZ
+    ENDRAM
 
 ENINIT                      ; every slot empty; they come in one at a time
     ld iy,ESTATE
@@ -274,24 +278,57 @@ enfz    defb 0
 ;   EMEETS   the machine IX/IY, at (HL, DE): NZ if that is on top of you;
 ;            HL and DE come back as they went in
 ; ---------------------------------------------------------------------------
+; A difference doubled has its half-cells in its top byte, and -B <= d < B
+; is then one unsigned compare: carry if {where} is within B half-cells of
+; the machine IX along that axis.  C is twice B.
+    macro WITHIN where,field
+    ld hl,({where})
+    ld e,(ix+{field})
+    ld d,(ix+{field}+1)
+    or a
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
+    mend
+
+; The same for one machine by name, which is how you ask: no pointer to set
+; up, and how far out it keeps you worked out on the spot.
     macro MEETONE n
     ld a,(ESTATE+{n}*ESZ+E_NEAR)
     and 8
     jr z,@no                ; ENNEAR did not find you anywhere near it
-    ld a,(mtx+1)
-    ld hl,ENEMYDAT+{n}*OBJSZ+3
-    sub (hl)
-    add a,2                 ; nor is it within two cells, which is as far
-    cp 5                    ; out as any of them keeps things
+    ld a,(ENEMYDAT+{n}*OBJSZ+7)
+    ld hl,ENEMYDAT+{n}*OBJSZ+8
+    cp (hl)
+    jr nc,@longer
+    ld a,(hl)
+@longer
+    add a,2                 ; its longer half and a cell, in half-cells
+    ld b,a
+    add a,a
+    ld c,a
+    ld hl,(mtx)
+    ld de,(ENEMYDAT+{n}*OBJSZ+2)
+    or a
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
     jr nc,@no
-    ld a,(mtz+1)
-    ld hl,ENEMYDAT+{n}*OBJSZ+5
-    sub (hl)
-    add a,2
-    cp 5
+    ld hl,(mtz)
+    ld de,(ENEMYDAT+{n}*OBJSZ+4)
+    or a
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
     jr nc,@no
     ld ix,ENEMYDAT+{n}*OBJSZ
-    call MEET1
+    call MEETWAS            ; inside it: unless you are already
     ret nz
 @no
     mend
@@ -305,27 +342,7 @@ MEETS
     xor a
     ret
 
-; (mtx, mtz) and the machine IX: NZ if that is inside it, and you are not
-; inside it already.  A difference doubled has its half-cells in its top
-; byte, and -B <= d < B is then one unsigned compare.
-    macro WITHIN where,field
-    ld hl,({where})
-    ld e,(ix+{field})
-    ld d,(ix+{field}+1)
-    or a
-    sbc hl,de
-    add hl,hl
-    ld a,h
-    add a,b
-    cp c
-    mend
-
-MEET1
-    call MTRAD
-    WITHIN mtx,2
-    jr nc,MEET0
-    WITHIN mtz,4
-    jr nc,MEET0
+MEETWAS                     ; NZ, unless you are inside the machine IX now
     WITHIN camx,2
     jr nc,MEET9
     WITHIN camz,4
@@ -712,7 +729,7 @@ ENT2
     jr nz,ENTF              ; a second and half of what feeling costs
     ld a,(tcnt)
     and 4
-    jr nz,ENT3
+    jp nz,ENT3
 ENTF
     ld a,(ix+6)
     call ENFEEL
@@ -732,6 +749,7 @@ ENTI1
     call ENFEEL
     jr z,ENTI2
     dec (iy+E_AVOID)        ; it is: straight on, alongside it
+    call ENUNHOLD
     jp ENGO
 ENTI2
     ld a,(iy+E_AVOID)       ; it has fallen away: back to the quarry, with
@@ -768,7 +786,9 @@ ENTB2
     ld (ix+6),a
     xor a
     ld (emove),a            ; on the spot
+    call ENUNHOLD
     jp ENGO
+
 ENTCLR
     res AV_BUMPB,(iy+E_AVOID)
 ENT3
@@ -780,10 +800,22 @@ ENT3
     cp ETDREAD
     jp z,ENDREAD
     ; --- a Tank or a Heavy: turn to face, close to its range, fire ---
+    ; Which way to turn is the dearest thing a think does, and a machine
+    ; that had its quarry dead ahead a think ago has it there still, or a
+    ; step to one side: so that answer is kept for the one think after, and
+    ; asked again on the think after that.  E_TIM says there is one kept.
+    ld a,(iy+E_TIM)
+    or a
+    jr z,ENTK1
+    ld (iy+E_TIM),0
+    jr ENTK2
+ENTK1
     call ENAIM
     ld a,(ealign)
     or a
     jp nz,ENGO
+    inc (iy+E_TIM)
+ENTK2
     ld a,(ix+6)
     ld c,S_ENEMY
     call ENFIRE
@@ -969,6 +1001,15 @@ ENS15
 ENS2
     add hl,hl
     djnz ENS2
+    ret
+
+; A think that went round something never asked where the quarry was, and
+; has turned since: a Tank or a Heavy -- the odd kinds -- has no answer to
+; keep for the next one.  (The others use E_TIM for something else.)
+ENUNHOLD
+    bit 0,(iy+E_TYPE)
+    ret z
+    ld (iy+E_TIM),0
     ret
 
 ENAIM                       ; turn one step towards (adx, adz)

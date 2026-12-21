@@ -99,6 +99,8 @@ def main():
         + blocks * 2.5 + 3
     print("%s: TANK, %d bytes at &%04X in %d blocks at %d baud -- about %d minutes to load"
           % (out, len(body), at, blocks, BAUD, round(secs / 60)))
+    print("%d bytes of it are spare, between the program and its tables"
+          % (sym["VH"] - sym["CODEEND"]))
 
 
 if __name__ == "__main__":

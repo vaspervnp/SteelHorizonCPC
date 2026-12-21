@@ -233,26 +233,28 @@ them close.
 
 | microseconds | open ground | the field | against cover | three machines |
 | --- | --- | --- | --- | --- |
-| the keys and the stick | 515 | 524 | 519 | 515 |
-| the game, with the machines parked | 427 | 903 | 973 | 1371 |
-| the mountains and the fence | 1413 | 1436 | 2260 | 1401 |
-| the world, into a list of lines | 4537 | 19160 | 23139 | 34328 |
-| clearing what was drawn | 1926 | 7513 | 7629 | 10061 |
-| drawing the list | 1603 | 10919 | 9000 | 12582 |
-| sights, panel, scanner | 1680 | 1696 | 1697 | 2972 |
-| **work in a frame** | **12162** | **42212** | **45278** | **63291** |
-| **frames a second** | **50** | **23.7** | **22.1** | **15.8** |
+| the keys and the stick | 515 | 525 | 519 | 519 |
+| the game, with the machines parked | 357 | 763 | 846 | 1085 |
+| the mountains and the fence | 1413 | 1425 | 2250 | 1380 |
+| the world, into a list of lines | 4537 | 19169 | 23143 | 34363 |
+| clearing what was drawn | 1926 | 7515 | 7634 | 10061 |
+| drawing the list | 1603 | 10919 | 8995 | 12562 |
+| sights, panel, scanner | 1680 | 1694 | 1703 | 2971 |
+| **work in a frame** | **12092** | **42071** | **45156** | **63002** |
+| **frames a second** | **50** | **23.8** | **22.1** | **15.9** |
 
 The machines in those scenes are parked, so that the scenes are the same
-every time.  Driving, they cost more.  A machine thinks seven hundred and
-fifty to twelve hundred and fifty microseconds at a time -- which way to
+every time.  Driving, they cost more.  A machine thinks for anything from
+three hundred and fifty microseconds to thirteen hundred -- which way to
 turn is still the sign of a byte multiply, but it takes two of them and a
 dead band, and the way ahead has to be felt -- and
 each one's step is checked against the cover, the fence, you and the other
-two, when any of those is near enough to be worth asking about.  With three
-of them hunting, a fiftieth of a second of the game is **1.6 to 2.3
-milliseconds**, three at the worst, and a frame that took three fiftieths to
-draw plays three of them on top of its picture.
+two, when any of those is near enough to be worth asking about.  The three
+hundred and fifty is a Tank or a Heavy that had you dead ahead a think ago:
+it keeps that answer for one think, eighty milliseconds, and asks again on
+the next.  With three of them hunting, a fiftieth of a second of the game is
+**1.4 to 2.0 milliseconds**, three at the worst, and a frame that took three
+fiftieths to draw plays three of them on top of its picture.
 
 Two things follow from all this, and they set the shape of the design.
 
@@ -290,12 +292,19 @@ up, either at once or half a second behind what it sees.
 
 What those said, with the figures as they now stand, over eight games each:
 sitting still in the first sector is fatal in nine seconds; the quick one
-clears the first sector every time, the second six times in eight and the
-fifth seven; the one half a second slow clears the first four times in eight
-and the second not once.  The shape is the one that was wanted -- stand
-still and die, keep moving and live, shoot straight and win -- but the slow
-one says the second sector may already be too much for somebody new, and a
-script is not a person.
+clears the first sector, the second and the fifth eight times in eight; the
+one half a second slow clears the first twice in eight and the second twice.
+The shape is the one that was wanted -- stand still and die, keep moving and
+live, shoot straight and win -- but the slow one says the second sector may
+already be too much for somebody new, and a script is not a person.
+
+Nor is it a fine gauge.  The build before this one scored six in eight where
+that says eight, and none where it says two.  Between the two there is a
+build that is the same game as the older one, tick for tick, and only costs
+less to run -- and it scored seven and two.  A cheaper tick moves where the
+frames fall, a script that looks every fifth frame meets a different moment,
+and a game that turns on one shell turns the other way.  A game or two in
+eight is what the scripts cannot tell apart.
 
 Making the machines solid to each other moved it a little the hard way:
 three Tanks that used to arrive in a heap, where one line of fire did for

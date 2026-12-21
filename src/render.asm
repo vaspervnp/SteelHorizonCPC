@@ -1410,11 +1410,15 @@ dpv     defw 0
 dpv0    defw 0
 dpe     defw 0
 dcrn    defw 0
+    RAM
 nca     defs 6
 ncb     defs 6
+    ENDRAM
 YTAB    defw 0,0,0
 vpcx    defw V3D_CX
 vpcy    defw V3D_CY
 vfar    defw 4352               ; nothing past this is drawn
 rdn     defb 0
+    RAM
 rdbuf   defs 16
+    ENDRAM

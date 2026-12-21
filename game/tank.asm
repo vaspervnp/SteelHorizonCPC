@@ -31,6 +31,11 @@ ARENA   equ 3840            ; how far from the middle anything may drive
 FENCE   equ 4096            ; and where the fence stands
 TURNT   equ 3               ; ticks to a step of heading: a turn in 3.8 seconds
 
+; The tables and the catalogue of shapes: thirty-two bytes of heights, which
+; end on a page, sixteen pages of tables, and the shapes behind them -- 4893
+; bytes that end three short of the second screen.
+V3D_TABLES equ #6CE0
+
     org #2000
 LOADADR
     jp START
@@ -467,31 +472,42 @@ PL2
     cp %00000011
     jp z,PL4
     ld (pmove),a
+    ; The step belongs to the heading and to which way you are going, and
+    ; you hold both for many ticks at a time: so it is worked out when one
+    ; of them changes, and kept.
+    rrca
+    rrca                    ; forward #40, back #80: never nought
+    ld hl,camyaw
+    or (hl)
+    ld hl,pstepk
+    cp (hl)
+    jr z,PL3
+    ld (hl),a
     ld a,(camyaw)
     ld hl,ppage
     ld b,(hl)
     call VEC
     ld hl,(vdx)
     call SAR3               ; an eighth of the radius a tick
-    ld (vdx),hl
+    ld (psx),hl
     ld hl,(vdz)
     call SAR3
-    ld (vdz),hl
+    ld (psz),hl
     ld a,(pmove)
     bit I_DOWN,a
     jr z,PL3
-    ld hl,(vdx)
+    ld hl,(psx)
     call NEG16
-    ld (vdx),hl
-    ld hl,(vdz)
+    ld (psx),hl
+    ld hl,(psz)
     call NEG16
-    ld (vdz),hl
+    ld (psz),hl
 PL3
     ; Each axis on its own, so a wall met at an angle is slid along.  A
     ; step is less than half a cell, so the map is only asked when the low
     ; byte's top bit says a half-cell has been left: one tick in four.
     ld hl,(camx)
-    ld de,(vdx)
+    ld de,(psx)
     add hl,de
     ld a,(camx)
     xor l
@@ -504,7 +520,7 @@ PL3
 PL31
     ld (pnx),hl
     ld hl,(camz)
-    ld de,(vdz)
+    ld de,(psz)
     add hl,de
     ld a,(camz)
     xor l
@@ -528,7 +544,7 @@ PL32
     jr z,PL33
     ld hl,(camx)
     ld (pnx),hl
-    ld de,(vdz)
+    ld de,(psz)
     ld hl,(camz)
     add hl,de
     ex de,hl
@@ -581,7 +597,8 @@ SAR2
     ret
 
 ; FREEAT -- may something stand at (HL, DE)?  Z if it may: inside the fence
-; and on open ground.  HL and DE come back as they went in.
+; and on open ground.  HL and DE come back as they went in: the map is read
+; here as OCCAT reads it, but through BC, so that neither has to be saved.
 FREEAT
     ld a,h
     add a,ARENA/256
@@ -591,21 +608,33 @@ FREEAT
     add a,ARENA/256
     cp 2*ARENA/256
     jr nc,FRA1
-    push hl
-    push de
-    call OCCAT
-    pop de
-    pop hl
+    ld a,l
+    add a,a                 ; the half-cell is the top bit of the low byte
+    ld a,h
+    adc a,a
+    add a,32                ; the map starts sixteen cells west of the middle
+    and 63
+    ld c,a                  ; C = the column
+    ld a,e
+    add a,a
+    ld a,d
+    adc a,a
+    add a,32                ; A = the row
+    rrca
+    rrca                    ; times 64: its low two bits go to the top
+    ld b,a
+    and #C0
+    or c
+    ld c,a
+    ld a,b
+    and #0F
+    or OCC/256
+    ld b,a
+    ld a,(bc)
+    or a
     ret
 FRA1
     or 1                    ; NZ: no
-    ret
-
-INARENA                     ; carry if HL is outside the fence
-    ld a,h
-    add a,ARENA/256
-    cp 2*ARENA/256
-    ccf
     ret
 
 PHIT                        ; the player has been struck, A = how hard
@@ -628,28 +657,73 @@ PH1
 ; The objects.  Scenery that each sector scatters for itself, then the things
 ; the game moves: the supply post and the beacon, the machines and the
 ; Dreadnought's turret, and the shells.
+;
+; They are kept below the program, where nothing has a first value, so what
+; each starts as is written out when the game does: no shape, its kind, and
+; the size and pen of whatever it is going to be.  The rest is nought.
 ; ---------------------------------------------------------------------------
 NSCEN   equ 10
+    RAM
 OBJS
-SCENDAT
-    repeat NSCEN
-    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  1,  6, 0
-    rend
-SUPPLYDAT
-    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  1, 14, 0
-BEACONDAT
-    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 1,  3,  8, 0
-ENEMYDAT
-    repeat NENEMY
-    OBJ #FF,      K_ENEMY,    0,   0, 0, 1, 2,  1,  3, 0
-    rend
-TURRETDAT
-    OBJ #FF,      K_SCENERY,  0,   0, 0, 1, 2,  1,  8, 4
-SHOTDAT
-    repeat NSHOT
-    OBJ #FF,      K_SHOT,     0,   0, 0, 1, 1,  1,  7, 1
-    rend
-    defb #FE
+SCENDAT     defs NSCEN*OBJSZ
+SUPPLYDAT   defs OBJSZ
+BEACONDAT   defs OBJSZ
+ENEMYDAT    defs NENEMY*OBJSZ
+TURRETDAT   defs OBJSZ
+SHOTDAT     defs NSHOT*OBJSZ
+            defs 1          ; and the mark that ends the list
+    ENDRAM
+
+; how many of a kind; then the kind, half-width, half-depth, height, pen, base
+OBJKINDS
+    defb NSCEN,  K_SCENERY, 1, 1, 1,  6, 0
+    defb 1,      K_SCENERY, 1, 1, 1, 14, 0     ; the supply post
+    defb 1,      K_SCENERY, 1, 1, 3,  8, 0     ; the beacon
+    defb NENEMY, K_ENEMY,   1, 2, 1,  3, 0
+    defb 1,      K_SCENERY, 1, 2, 1,  8, 4     ; the Dreadnought's turret
+    defb NSHOT,  K_SHOT,    1, 1, 1,  7, 1
+    defb 0
+
+RAMINIT
+    ld hl,RAMVARS           ; everything kept down there starts as nought
+    ld de,RAMVARS+1
+    ld bc,RAMTOP-RAMVARS-1
+    ld (hl),0
+    ldir
+    ld hl,OBJKINDS
+    ld de,OBJS
+RI1
+    ld a,(hl)
+    or a
+    jr z,RI9
+    ld b,a
+    inc hl
+RI2
+    push hl
+    ld c,6                  ; so that six LDIs leave B alone
+    ld a,#FF
+    ld (de),a               ; no shape yet
+    inc de
+    ldi                     ; its kind
+    inc de                  ; where it is and which way it faces: nought
+    inc de
+    inc de
+    inc de
+    inc de
+    ldi
+    ldi
+    ldi
+    ldi
+    ldi
+    pop hl
+    djnz RI2
+    ld c,6
+    add hl,bc
+    jr RI1
+RI9
+    ld a,#FE
+    ld (de),a
+    ret
 
 ; --- state ----------------------------------------------------------------
 vdx     defw 0
@@ -665,6 +739,9 @@ inp     defb 0
 tcnt    defb 0              ; ticks played, which is what paces everything
 lastf   defb 0              ; the clock when the last frame's ticks were played
 pturn   defb 1
+pstepk  defb 0              ; which heading and gear the step below is for
+psx     defw 0
+psz     defw 0
 pmove   defb 0
 pcool   defb 0
 pflash  defb 0
@@ -687,6 +764,7 @@ flife   defb 0
 START
     di
     ld sp,STACK
+    call RAMINIT
     call SCRINIT
     call SNDINIT
     call INTON
@@ -867,11 +945,9 @@ PAUSE
     ld a,(lbase)            ; write on the buffer that is on show
     xor #C0
     ld (lbase),a
-    ld a,(PENTAB+8)
-    ld b,52
-    ld c,188
-    ld hl,T_PAUSED
-    call PUTAT
+    call PUTI
+    defb 8,52,188
+    defw T_PAUSED
 PAU1
     call INPUT
     ld a,(inp)
@@ -926,6 +1002,7 @@ SECSETUP
     ld (gover),a
     ld (objfail),a
     ld (tcnt),a
+    ld (pstepk),a           ; the engine may have changed: no step is kept
     ld a,1
     ld (pclean),a
     ld (pturn),a
@@ -1039,3 +1116,10 @@ objsec  defb 0
 objtick defb 0
 objfail defb 0              ; the beacon fell: that is how the sector was lost
 gover   defb 0              ; 0 playing, 1 the orders are carried out, 2 lost
+
+; --- how much of the room under the stack has been taken, and where the ----
+; --- program stops: the tables start at V3D_TABLES --------------------------
+RAMTOP  equ ramat
+    assert RAMTOP <= RAMLIM
+CODEEND
+    assert CODEEND <= V3D_TABLES

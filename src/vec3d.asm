@@ -53,10 +53,13 @@
     sbc hl,de
     mend
 
-; MUL8 -- the macro with a ret on it, for anything that wants to call it.
+; MUL8 -- the macro with a ret on it, which is how the tests call it.  The
+; game inlines every multiply it does, and is built without this.
+    ifdef V3D_TEST
 MUL8
     QMUL8
     ret
+    endif
 
 ; ---------------------------------------------------------------------------
 ; MULS -- DE signed sixteen times A unsigned eight, into C:HL.
@@ -396,6 +399,9 @@ FOOTNL
 ; The normalisation, the two table reads and the shift count belong to the
 ; depth, not to the coordinate, so a vertex pays for them once and not twice.
 ; ---------------------------------------------------------------------------
+; (The game projects a corner and a row at a time and calls neither this
+; nor PROJ: they are the whole thing in one piece, for the tests.)
+    ifdef V3D_TEST
 PROJXY
     call PROJZ              ; f into v3f, total shift into v3s
     ld de,(v3vx)
@@ -405,6 +411,7 @@ PROJXY
     call PROJM
     ld (v3sy),hl
     ret
+    endif
 
 ; ---------------------------------------------------------------------------
 ; PROJ -- one perspective divide, without dividing.
@@ -415,11 +422,13 @@ PROJXY
 ; every depth out to the horizon.  The mantissa is 256+f, nine bits out of
 ; one byte, so x*(256+f) is (x<<8) plus a single multiply.
 ; ---------------------------------------------------------------------------
+    ifdef V3D_TEST
 PROJ
     push de
     call PROJZ
     pop de
     jp PROJM
+    endif
 
 ; the depth half: normalise, then read the mantissa and the shift
 PROJZ
@@ -557,7 +566,20 @@ PMN2
 
 ; ---------------------------------------------------------------------------
 
+; The tables each want a page to themselves, and in the order of the file
+; whatever came before them had to be padded out to one.  So the game does
+; not keep them in the order of the file: it says where they go -- the top
+; of its room, hard under the second screen -- and the code grows up towards
+; them from below.
+    ifdef V3D_TABLES
+v3dat = $
+    org V3D_TABLES
+    endif
     include "gen_tab3d.inc"
+    ifdef V3D_TABLES
+    assert $ <= #8000
+    org v3dat
+    endif
 
     assert QSQH == QSQL + 512
     assert RSC2 == RSC1 + 256

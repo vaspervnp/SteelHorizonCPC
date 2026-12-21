@@ -240,11 +240,9 @@ MENUTEXT
     ld (vty),a
     ld hl,T_HORIZ
     call VPUTSTR
-    ld a,(PENTAB+13)        ; the best there has been, and whose
-    ld b,43
-    ld c,59
-    ld hl,T_BEST
-    call PUTAT
+    call PUTI               ; the best there has been, and whose
+    defb 13,43,59
+    defw T_BEST
     ld a,70
     ld (txx),a
     ld a,(HISC)
@@ -257,16 +255,12 @@ MENUTEXT
     ld (txx),a
     ld hl,HISC+3
     call PUTBCD
-    ld a,(PENTAB+11)
-    ld b,46
-    ld c,138
-    ld hl,T_K0
-    call PUTAT
-    ld a,(PENTAB+6)         ; the keys as they stand, whatever was chosen
-    ld b,22
-    ld c,146
-    ld hl,T_K1
-    call PUTAT
+    call PUTI
+    defb 11,46,138
+    defw T_K0
+    call PUTI               ; the keys as they stand, whatever was chosen
+    defb 6,22,146
+    defw T_K1
     ld a,62
     ld (txx),a
     xor a
@@ -275,11 +269,9 @@ MENUTEXT
     ld (txx),a
     ld a,1
     call PUTKEY
-    ld a,(PENTAB+6)
-    ld b,22
-    ld c,154
-    ld hl,T_K2
-    call PUTAT
+    call PUTI
+    defb 6,22,154
+    defw T_K2
     ld a,62
     ld (txx),a
     ld a,2
@@ -288,34 +280,26 @@ MENUTEXT
     ld (txx),a
     ld a,3
     call PUTKEY
-    ld a,(PENTAB+6)
-    ld b,22
-    ld c,162
-    ld hl,T_K3
-    call PUTAT
+    call PUTI
+    defb 6,22,162
+    defw T_K3
     ld a,62
     ld (txx),a
     ld a,4
     call PUTKEY
-    ld a,(PENTAB+6)
-    ld b,92
-    ld c,162
-    ld hl,T_K3B
-    call PUTAT
+    call PUTI
+    defb 6,92,162
+    defw T_K3B
     ld a,122
     ld (txx),a
     ld a,5
     call PUTKEY
-    ld a,(PENTAB+6)
-    ld b,12
-    ld c,170
-    ld hl,T_K5
-    call PUTAT
-    ld a,(PENTAB+8)
-    ld b,32
-    ld c,181
-    ld hl,T_K4
-    call PUTAT
+    call PUTI
+    defb 6,12,170
+    defw T_K5
+    call PUTI
+    defb 8,32,181
+    defw T_K4
     ld a,(PENTAB+13)        ; and who made it, along the bottom
     ld b,15
     ld c,193
@@ -482,16 +466,12 @@ KDSHOW                      ; the screen as it stands, into both buffers
     ret
 
 KDDRAW
-    ld a,(PENTAB+8)
-    ld b,40
-    ld c,24
-    ld hl,T_KD0
-    call PUTAT
-    ld a,(PENTAB+11)
-    ld b,38
-    ld c,44
-    ld hl,T_KD1
-    call PUTAT
+    call PUTI
+    defb 8,40,24
+    defw T_KD0
+    call PUTI
+    defb 11,38,44
+    defw T_KD1
     xor a
 KDD1
     push af
@@ -649,11 +629,9 @@ BRIEFDRAW
     ld (vty),a
     ld hl,T_STEEL
     call VPUTSTR
-    ld a,(PENTAB+6)
-    ld b,20
-    ld c,50
-    ld hl,T_SECTOR
-    call PUTAT
+    call PUTI
+    defb 6,20,50
+    defw T_SECTOR
     ld a,(PENTAB+8)
     ld (txpen),a
     ld a,52
@@ -664,11 +642,9 @@ BRIEFDRAW
     inc a
     add a,"0"
     call PUTCH
-    ld a,(PENTAB+6)
-    ld b,62
-    ld c,50
-    ld hl,T_OF
-    call PUTAT
+    call PUTI
+    defb 6,62,50
+    defw T_OF
     call MISPTR
     push hl
     ld de,5
@@ -737,11 +713,9 @@ BRD3
     pop af
     add a,"0"
     call PUTCH
-    ld a,(PENTAB+8)
-    ld b,16
-    ld c,180
-    ld hl,T_GO
-    call PUTAT
+    call PUTI
+    defb 8,16,180
+    defw T_GO
     ret
 
 ; ---------------------------------------------------------------------------
@@ -788,46 +762,34 @@ DB3
     ld (vty),a
     ld hl,T_HORIZ
     call VPUTSTR
-    ld a,(PENTAB+11)
-    ld b,30
-    ld c,60
-    ld hl,T_CLEARED
-    call PUTAT
-    ld a,(PENTAB+6)
-    ld b,30
-    ld c,80
-    ld hl,T_BONUS
-    call PUTAT
-    ld a,(PENTAB+6)
-    ld b,30
-    ld c,90
-    ld hl,T_HULLB
-    call PUTAT
+    call PUTI
+    defb 11,30,60
+    defw T_CLEARED
+    call PUTI
+    defb 6,30,80
+    defw T_BONUS
+    call PUTI
+    defb 6,30,90
+    defw T_HULLB
     ld a,(pclean)
     or a
     jr z,DB4
-    ld a,(PENTAB+6)
-    ld b,30
-    ld c,100
-    ld hl,T_CLEANB
-    call PUTAT
+    call PUTI
+    defb 6,30,100
+    defw T_CLEANB
 DB4
-    ld a,(PENTAB+8)
-    ld b,30
-    ld c,120
-    ld hl,T_TOTAL
-    call PUTAT
+    call PUTI
+    defb 8,30,120
+    defw T_TOTAL
     ld a,(PENTAB+8)
     ld b,80
     ld c,120
     call TXAT
     ld hl,score
     call PUTBCD
-    ld a,(PENTAB+8)
-    ld b,16
-    ld c,180
-    ld hl,T_GO
-    call PUTAT
+    call PUTI
+    defb 8,16,180
+    defw T_GO
     call SHOWPAGE
     pop bc
     dec b
@@ -873,7 +835,6 @@ CANPAY                      ; carry set if the score is less than DE
 ; ---------------------------------------------------------------------------
 T_BASE   defb "BASE",0
 T_SALV   defb "SALVAGE",0
-T_MAXED  defb "MAX",0
 T_PICK   defb "UP DOWN PICK    FIRE BUY",0
 
 BASE
@@ -977,16 +938,12 @@ BASEDRAW
     ld (vty),a
     ld hl,T_STEEL
     call VPUTSTR
-    ld a,(PENTAB+11)
-    ld b,60
-    ld c,40
-    ld hl,T_BASE
-    call PUTAT
-    ld a,(PENTAB+8)
-    ld b,20
-    ld c,54
-    ld hl,T_SALV
-    call PUTAT
+    call PUTI
+    defb 11,60,40
+    defw T_BASE
+    call PUTI
+    defb 8,20,54
+    defw T_SALV
     ld a,(PENTAB+8)
     ld b,60
     ld c,54
@@ -1119,11 +1076,9 @@ ES1
     ld c,96
     ld hl,(endtxt)
     call PUTAT
-    ld a,(PENTAB+8)
-    ld b,44
-    ld c,120
-    ld hl,T_FINAL
-    call PUTAT
+    call PUTI
+    defb 8,44,120
+    defw T_FINAL
     ld a,(PENTAB+8)
     ld b,76
     ld c,120
@@ -1318,11 +1273,9 @@ HSSHOW                      ; the roll, into the buffer out of sight, and shown
     ld a,LH-1
     ld (cry1),a
     call CLSRECT
-    ld a,(PENTAB+8)
-    ld b,45
-    ld c,24
-    ld hl,T_ROLL
-    call PUTAT
+    call PUTI
+    defb 8,45,24
+    defw T_ROLL
     ld ix,HISC
     ld b,0
 HSS1

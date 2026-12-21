@@ -98,6 +98,33 @@ PUTSTR                      ; HL -> a string ended by zero, at (txx),(txy)
     call PUTCHA
     jr PUTSTR
 
+; PUTI -- a string that always goes in the same place: which pen, the column,
+; the row and where the string is follow the call, five bytes in all.
+PUTI
+    ex (sp),hl              ; HL -> what follows the call
+    ld e,(hl)
+    inc hl
+    ld d,0
+    push hl
+    ld hl,PENTAB
+    add hl,de
+    ld a,(hl)
+    ld (txpen),a
+    pop hl
+    ld a,(hl)
+    inc hl
+    ld (txx),a
+    ld a,(hl)
+    inc hl
+    ld (txy),a
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    inc hl
+    ex (sp),hl              ; and back to what follows that
+    ex de,hl
+    jr PUTSTR
+
 PUTAT                       ; B = x, C = y, A = pen mask, HL -> the string
     ld (txpen),a
     ld a,b

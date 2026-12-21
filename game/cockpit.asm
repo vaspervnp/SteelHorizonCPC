@@ -125,16 +125,12 @@ COCKPIT                     ; into whichever buffer lbase points at
     call WIDEN
     ld hl,HULLART
     call DRAWLINES
-    ld a,(PENTAB+6)
-    ld b,8
-    ld c,136
-    ld hl,TXT_SCORE
-    call PUTAT
-    ld a,(PENTAB+6)
-    ld b,8
-    ld c,160
-    ld hl,TXT_HULL
-    call PUTAT
+    call PUTI
+    defb 6,8,136
+    defw TXT_SCORE
+    call PUTI
+    defb 6,8,160
+    defw TXT_HULL
     ld a,(PENTAB+6)
     ld b,SCX0
     ld c,SCY0-12
@@ -157,10 +153,8 @@ COCKPIT                     ; into whichever buffer lbase points at
     ld a,(objkind)
     cp OB_DEFEND
     jr nz,CK1
-    ld a,(PENTAB+6)
-    ld b,8
-    ld c,187
-    ld hl,T_BEACON
-    call PUTAT
+    call PUTI
+    defb 6,8,187
+    defw T_BEACON
 CK1
     jp NARROW

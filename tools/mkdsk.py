@@ -135,6 +135,10 @@ def main():
     open(out, "wb").write(image(files))
     print("%s: TANK.BIN %d bytes at &%04X, DISC.BAS to run it, the roll and the keys on track %d sector &%02X"
           % (out, len(body), at, track, sector))
+    # the tables sit at the top whatever the program's length, so the file
+    # is always the same size: what is left is the gap below them
+    print("%d bytes of it are spare, between the program and its tables"
+          % (sym["VH"] - sym["CODEEND"]))
 
 
 if __name__ == "__main__":

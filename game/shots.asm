@@ -23,7 +23,9 @@ SH_VX   equ 2
 SH_VZ   equ 4
 SHSZ    equ 6
 
+    RAM
 SSTATE  defs NSHOT*SHSZ
+    ENDRAM
 
 ; prim, half-width, height, pen, base -- by kind
 SHLOOK
@@ -49,6 +51,7 @@ SHI1
     djnz SHI1
     xor a
     ld (eshots),a
+    ld (nshots),a
     ret
 
 ; ---------------------------------------------------------------------------
@@ -86,6 +89,8 @@ SS1
     djnz SS1
     ret
 SS2
+    ld hl,nshots
+    inc (hl)
     ld a,(flife)
     ld (iy+SH_LIFE),a
     ld a,(fkind)
@@ -196,14 +201,17 @@ SS3
 SHOTS
     xor a
     ld (eshots),a
+    ld a,(nshots)
+    or a
+    ret z                   ; nothing in the air
     ld iy,SSTATE
     ld ix,SHOTDAT
     ld b,NSHOT
 SH1
-    push bc
     ld a,(iy+SH_LIFE)
     or a
     jp z,SH9
+    push bc
     dec (iy+SH_LIFE)
     jr z,SHGONE
     ld l,(ix+2)
@@ -261,23 +269,26 @@ SH2
     ld hl,eshots
     inc (hl)                ; one of theirs is in the air
     call HITYOU
-    jr nc,SH9
+    jr nc,SH8
 SHGONE
     ld (iy+SH_LIFE),0
     ld (ix+0),#FF
+    ld hl,nshots
+    dec (hl)
+SH8
+    pop bc
 SH9
     ld de,OBJSZ
     add ix,de
     ld de,SHSZ
     add iy,de
-    pop bc
     dec b
     jp nz,SH1
     ret
 SHMINE
     call HITTHEM
     jr c,SHGONE
-    jr SH9
+    jr SH8
 
 ; one of theirs, looking for you.  Carry if it found you.
 HITYOU
@@ -370,3 +381,4 @@ hsx     defw 0
 hsz     defw 0
 hsyaw   defb 0
 eshots  defb 0              ; how many of theirs are in the air: the warning
+nshots  defb 0              ; and how many there are in the air altogether

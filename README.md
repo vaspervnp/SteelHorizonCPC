@@ -99,16 +99,16 @@ close.
 
 | microseconds | open ground | the field | against cover | three machines |
 | --- | --- | --- | --- | --- |
-| reading the keys and the stick | 515 | 524 | 519 | 515 |
-| the game, with the machines parked | 427 | 903 | 973 | 1371 |
-| the mountains | 1234 | 1251 | 2077 | 1222 |
-| the world, into a list of lines | 4537 | 19160 | 23139 | 34328 |
-| the fence | 179 | 185 | 183 | 179 |
-| clearing what was drawn | 1926 | 7513 | 7629 | 10061 |
-| drawing the list | 1603 | 10919 | 9000 | 12582 |
-| sights, panel, scanner | 1680 | 1696 | 1697 | 2972 |
-| **work in a frame** | **12162** | **42212** | **45278** | **63291** |
-| **frames a second** | **50** | **23.7** | **22.1** | **15.8** |
+| reading the keys and the stick | 515 | 525 | 519 | 519 |
+| the game, with the machines parked | 357 | 763 | 846 | 1085 |
+| the mountains | 1234 | 1246 | 2071 | 1197 |
+| the world, into a list of lines | 4537 | 19169 | 23143 | 34363 |
+| the fence | 179 | 179 | 179 | 183 |
+| clearing what was drawn | 1926 | 7515 | 7634 | 10061 |
+| drawing the list | 1603 | 10919 | 8995 | 12562 |
+| sights, panel, scanner | 1680 | 1694 | 1703 | 2971 |
+| **work in a frame** | **12092** | **42071** | **45156** | **63002** |
+| **frames a second** | **50** | **23.8** | **22.1** | **15.9** |
 
 Open ground is twelve milliseconds of work and then a wait: it is held to the
 display's fifty.
@@ -122,23 +122,28 @@ each.
 
 | a tick, microseconds | the mean | the worst |
 | --- | --- | --- |
-| three Tanks coming on, you standing | 1635 | 2885 |
-| three Tanks coming on, you driving and firing | 2235 | 3211 |
-| three Tanks standing off, you driving into them | 2304 | 3133 |
-| a Scout, a Tank and a Heavy, you driving | 2261 | 3098 |
-| three Tanks down one line, you standing | 1659 | 3200 |
+| three Tanks coming on, you standing | 1427 | 2798 |
+| three Tanks coming on, you driving and firing | 1944 | 2908 |
+| three Tanks standing off, you driving into them | 1891 | 2962 |
+| a Scout, a Tank and a Heavy, you driving | 1979 | 2965 |
+| three Tanks down one line, you standing | 1517 | 3099 |
 
 Steering is 374 microseconds a think and feeling the way ahead another 250;
-nothing may step into anything else, and what keeps that cheap is not
+nothing may step into anything else, and what keeps all of it cheap is not
 asking.  A machine that is standing has no step to take.  One still on the
-half-cell it was on has nothing to ask the map.  And once every four ticks
-one pass notes which machines are anywhere near you and near each other, so
-that the rest are asked nothing and ask nothing.  It used to be 2.0 to 3.7
-milliseconds a tick, the worst of them five and a half.
+half-cell it was on has nothing to ask the map.  Once every four ticks one
+pass notes which machines are anywhere near you and near each other, so that
+the rest are asked nothing and ask nothing.  A Tank or a Heavy that has its
+quarry dead ahead keeps that answer for one more think before it asks again.
+Your own step is kept for as long as you hold your heading, and with no
+shell in the air the pass over the shells is one compare.  It used to be 2.0
+to 3.7 milliseconds a tick, the worst of them five and a half.
 
 A frame that takes three fiftieths to draw plays three of those on top of
-its picture: with three machines alive in the sights, the game is two and a
-half to four milliseconds of a frame and the picture is the other forty.
+its picture.  Four fights left to the game's own loop for 120 frames, three
+machines alive in the sights: the game is 2.8 milliseconds of a frame of 46
+with you standing, and 4.5 to 6.2 of a frame of 48 to 61 with you driving
+among them.  The picture is the rest.
 
 Where this started, the open-ground frame was 80415 and the three machines
 were 179702: 12.4 and 5.6 frames a second.  (The ground is not quite the
@@ -226,8 +231,9 @@ being worked out, and this is what says nothing is ever shown half drawn.
 
 `tools/t_play.py` plays the rules, more than sixty of them, one at a time: a
 shell reaches a tank and is paid for; cover stops a shell, theirs as well; a
-machine that is not facing you turns until it is; a Tank goes round a wall
-to get at you, and the next one goes round the other way; a Drone rams and
+machine that is not facing you turns until it is, and one that is keeps
+that for a think, fires as often as its gun allows all the same, and keeps
+nothing when it turns aside; a Tank goes round a wall to get at you, and the next one goes round the other way; a Drone rams and
 nobody is paid; the Dreadnought's front plate rings and its back does not; a
 machine is as solid as a wall, from whichever side you come at it, and so
 are you to it; no machine drives through another, three that come down one
@@ -281,7 +287,9 @@ compared after every tick.  They parted at the forty-fourth: you could drive
 into a machine from the side.  Put right, six fights in seven are the same
 for thirty seconds, tick for tick, and the seventh differs by the one thing
 that was meant to -- and there is a test now that comes at a machine from
-the side.
+the side.  The same was done when the variables were moved out of the file
+and the tick was made cheaper again: eight fights, and the ten screens that
+stand still, the same to the last byte.
 
 ## Layout
 
@@ -291,7 +299,7 @@ src/line.asm       line drawing for mode 0, the clipper, the display list
 src/render.asm     an object list into a list of lines
 src/cpc.asm        the machine: screen, clear, keys, clock, buffer swap
 src/fdc.asm        one sector of the disc, read or written, without AMSDOS
-src/ram.asm        scratch below the program, kept out of the binary
+src/ram.asm        scratch and variables below the program, out of the binary
 game/tank.asm      the frame, the tick, the player
 game/world.asm     the ground: cover, the map of it, the fence, the skyline
 game/enemy.asm     the machines: how each kind behaves, and gets round things
@@ -311,6 +319,18 @@ tools/mkcdt.py     writes build/steel.cdt
 tools/harness.py   builds, boots a headless CPC and gets into a sector
 tools/t_frame.py   what a frame costs, with the machines parked
 tools/t_tick.py    what a tick costs, with them alive
+```
+
+Where it all is, with both ROMs out:
+
+```
+&0100   scratch: screen rows, vertices, corners, bands, the display list
+&0E00   what the game keeps -- objects, machines, shells -- cleared at the start
+&0F80   the stack: 128 bytes, and 48 is the deepest it has been seen
+&1000   the map of the ground, 64 by 64
+&2000   the program, growing up; make disc says how much room is left
+&6CE0   the tables and the primitive catalogue, ending at &7FFD
+&8000   one screen; the other is at &C000
 ```
 
 The tables and the primitive catalogue began in

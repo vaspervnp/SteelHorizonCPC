@@ -10,19 +10,21 @@ same scene every time:
 
 | | at the start | now |
 | --- | --- | --- |
-| open ground | 80415, 12.4 a second | 12162 of work, **held at 50** |
-| three machines, one close | 179702, 5.6 a second | 63291, **15.8 a second** |
-| the middle of the field, across its cover | -- | 42212, 23.7 a second |
-| hard up against cover | -- | 45278, 22.1 a second |
+| open ground | 80415, 12.4 a second | 12092 of work, **held at 50** |
+| three machines, one close | 179702, 5.6 a second | 63002, **15.9 a second** |
+| the middle of the field, across its cover | -- | 42071, 23.8 a second |
+| hard up against cover | -- | 45156, 22.1 a second |
 
 **The second line is the bench, not the fight.**  Parked machines do not
 think.  With three alive round you, steering, feeling their way and firing,
-a fiftieth of a second of the game costs **1.6 to 2.3 milliseconds** -- it
+a fiftieth of a second of the game costs **1.4 to 2.0 milliseconds** -- it
 was 2.0 to 3.7 -- and a frame in a fight plays two to four of them on top of
 its picture.  `tools/t_tick.py` stages five fights and times it.
 
-The binary is 24082 bytes at `&2000` and ends 494 bytes short of the second
-screen; the tables are 4096 of them.  `make test` passes, 132 checks; `make
+The binary is 24573 bytes at `&2000`, whatever is in it: the tables stand at
+the top of it, against the second screen, and the program grows up towards
+them with **904 bytes** still to grow into.  It had 494.  `make test`
+passes, 136 checks; `make
 soak` passes: a minute of random keys in each of the nine sectors, then ten
 minutes of the whole game.  `make cap32` passes: the disc on a 6128 and the
 tape on a 464, in a second emulator.
@@ -407,17 +409,152 @@ mark under the one being chosen stays under it.
 
 ---
 
+## Done after that: room, and the rest of a tick
+
+Numbers three and four of the list this file ended with last time.  The
+other two still need a person and a machine.
+
+### 3. Room
+
+There were 494 bytes between the end of the program and the second screen.
+There are **904**; there were 1021 before the next item spent 117 of them on
+speed.
+
+The list said the quickest couple of hundred back were the passes that had
+been unrolled a machine at a time.  They are what the last round's speed is
+made of, and they are still unrolled.  The room came from things that cost
+nothing to run.
+
+**What the game only ever writes was in the file.**  The list of objects,
+what is kept about each machine and each shell, what the panel and the
+scanner last drew: 377 bytes that the program fills in for itself, assembled
+as noughts and loaded off the disc.  They are below the program now, from
+`&0E00`, under the stack; a routine at the start clears them and builds the
+object list from a table of six lines.  270 bytes, net of the routine.  The
+stack is left 128 bytes; the deepest it was found -- the disc, the keys, the
+roll, and a monkey driving every sector -- was 48.
+
+**The tables are at the top, and the program grows up to them.**  They have
+to start on a page, and standing after the program they cost whatever it
+took to reach the next one: shortening the program gave nothing back until
+it had been shortened by a page.  Now they end three bytes short of the
+second screen whatever the program does, the gap is all in one place, and
+the build stops if the two meet.  About 150 bytes that were padding; and
+three routines of the transform that only the arithmetic tests call are
+assembled for the tests and not for the game.
+
+**Text is asked for in one line.**  Twenty-seven places loaded a pen, a
+column, a row and a string and called the printer.  They call a routine that
+reads the four out of the bytes after the call.  102 bytes.
+
+The file is 24573 bytes now and always will be, so `make disc` and `make
+tape` say how much of it is spare.  The tape is the twelve blocks it was.
+And it is the same game: ten screens that stand still are the same byte for
+byte in the old build and the new, and eight staged fights are the same
+after every one of 1500 ticks.
+
+### 4. What is left of a tick
+
+| a tick, microseconds, over 96 of them | before | the same game, cheaper | and the answer kept | the worst, before | now |
+| --- | --- | --- | --- | --- | --- |
+| three Tanks coming on, you standing | 1635 | 1553 | 1427 | 2885 | 2798 |
+| three Tanks coming on, you driving and firing | 2235 | 2004 | 1944 | 3211 | 2908 |
+| three Tanks standing off, you driving into them | 2304 | 2009 | 1891 | 3133 | 2962 |
+| a Scout, a Tank and a Heavy, you driving | 2261 | 2045 | 1979 | 3098 | 2965 |
+| three Tanks down one line, you standing | 1659 | 1566 | 1517 | 3200 | 3099 |
+
+**First, what could be had for nothing.**  Four things; and after them the
+old build and the new were played side by side again, eight staged fights of
+1500 ticks, every position, heading, shell and hull point the same after
+every tick.
+
+- *Shells.*  The pass over the four of them was made every other tick
+  whether or not one was in the air.  A count is kept, and with none the
+  pass is a compare: 83 to 100 a tick became 20 to 57.
+- *Your step* is a look in the table and three shifts each way, and it
+  depends on your heading and on whether you are going forward or back.  It
+  is kept until one of them changes.  About 75 a tick, driving.
+- *The map* was asked through a call that saved and put back what it was
+  asked with.  It is read in line: 83 to 180 became 52 to 120.
+- *You, asking the machines* whether you may step, went through one routine
+  on an index register for all three.  Each has its own few lines now, with
+  its addresses written out: 458 to 721 a tick, driving, became 367 to 595.
+
+Together, 82 to 295 a tick, for 85 bytes.
+
+**Then the answer kept**, which is the one the list named, and which is not
+the same game.  A Tank or a Heavy that finds its quarry dead ahead keeps
+that for its next think and asks again on the one after.  One that is
+turning asks every time, as before; one that has turned aside to go round
+something keeps nothing.  It fires on the kept answer as it would on a new
+one, so its gun comes round exactly as often as it did, and there is a test
+that says so.  In the five fights a machine that had just thought was facing
+its quarry between 69 and 96 times in a hundred, so a third to nearly a half
+of the asking goes: 49 to 126 a tick, for 32 bytes.  A Tank coming straight
+on thinks for 1117 microseconds and then for 361, where it was 1101 and then
+778; one that is turning pays ten more than it did, for being asked whether
+it has an answer kept.
+
+That is half what the list promised, as last time and for the same reason:
+the estimate was made before which way to turn came down from 467 to 374,
+and it counted every think.
+
+What it does to the game was measured two ways.  Seven staged fights of 2000
+ticks with the machines' shells counted -- you standing, crossing their
+front and back, circling, weaving at them: 126 fired and 99 hull points
+taken without it, 123 and 98 with.  (Holding fire on the kept think as well:
+120 and 95.  That is why it does not.)  And the scripts, eight games each,
+games won:
+
+| | fires at once, before | answer kept | half a second slow, before | answer kept |
+| --- | --- | --- | --- | --- |
+| sector 1, two hull points | 8 | 8 | 3 | 2 |
+| sector 2, two hull points | 7 | 8 | 2 | 2 |
+| sector 4, the beacon | 7 | 7 | 1 | 1 |
+| sector 5, three hull points | 8 | 8 | 2 | 1 |
+
+**That "before" is not the table further up, and it is the same game.**  The
+build it was played on is tick for tick the one that scored 8, 6, 7, 7 and
+4, 0, 0, 1; all that changed is that a tick costs less.  But a script looks
+at the game every fifth frame, a cheaper tick moves where the frames fall,
+and a game that turns on one shell turns the other way.  So that is what
+eight scripted games can tell apart -- a game or two -- and keeping the
+answer is inside it.
+
+**What it bought, in frames.**  Four fights left to the game's own loop for
+120 frames, three machines alive in the sights, before all of this and
+after:
+
+| microseconds | the game, of a frame | now | the frame | now |
+| --- | --- | --- | --- | --- |
+| three Tanks coming on, you standing | 3265 | 2773 | 46908 | 46101 |
+| three Tanks coming on, you driving | 5531 | 4471 | 49796 | 47660 |
+| three Tanks standing off, you driving | 6384 | 4804 | 60269 | 58690 |
+| a Scout, a Tank and a Heavy, you driving | 7432 | 6179 | 61918 | 60724 |
+
+Half a millisecond to a millisecond and a half of the game, and a frame one
+to two shorter, in frames of fifty: two to four in a hundred.  The picture
+is still nine tenths of a fight.
+
+**Tried, and taken out again:** a look at the top bytes before the exact
+test, when you ask a machine whether you may step.  The fights got dearer,
+2004 to 2038 and 2009 to 2046: a machine near enough to be asked at all is
+usually near enough to get past the look.
+
+---
+
 ## Left
 
 In the order I would do them.
 
 ### 1. A person at the controls
 
-The balance was set against scripts, and still is.  The table above says a
-player half a second slow does not get through the second sector on two hull
-points, and that the machines standing abreast have made it a little harder
-again -- but a script that drives straight down a gun's line is not how
-anyone plays, and nobody has played it since the machines learnt to steer.
+The balance was set against scripts, and still is.  The tables above say a
+player half a second slow gets through the second sector on two hull points
+twice in eight or not at all, and that the same game on a quicker build
+moves a script's score by a game or two -- so they are a coarse gauge, and a
+script that drives straight down a gun's line is not how anyone plays.
+Nobody has played it since the machines learnt to steer.
 This is the first thing to do, and it needs no code.  `ETYPE` in
 `game/enemy.asm` is one line a machine; `GUNRANGE` and `HITBOX` are one
 number each; and the one the scripts say matters most is `FIRSTSHOT`, how
@@ -433,21 +570,27 @@ only ever moved bytes for emulators, which do not mind how long it takes.
 It writes one sector and only over its own mark, now when keys are chosen as
 well as when a score is made; try it first on a disc that does not matter.
 
-### 3. Room
+### 3. The tick, if more is ever wanted of it
 
-The binary ends 494 bytes short of the second screen.  The quickest couple
-of hundred back are the passes that were unrolled a machine at a time for
-speed; but the next thing of any size has to pay for itself in bytes before
-it is written.
+Of the 1.4 milliseconds with three Tanks coming on, the machines' steps are
+about 530 microseconds and their thinks about 530; the pass that notes who
+is near whom is 90, the sound 85, and the rest is you and the shells.  What
+is still there to be had, dearest first, and all of it **estimated**:
 
-### 4. What is left of a tick
+You pushing at a machine that will not move asks the machines afresh for
+each of the three places you might step to instead -- 370 to 600 a tick.
+Asked once, and all three answered from it, that would be perhaps 150 to
+200 less in those ticks; nobody pushes at a machine for long.  A think's own
+housekeeping, apart from which way to turn and feeling ahead, is 250
+microseconds, most of it reached through an index register.  The pass that
+notes who is near is 400, once in four ticks.  A Scout and the
+Dreadnought's turret ask which way to turn every think still.
 
-Which way to turn is two byte multiplies and a squeeze, 374 microseconds,
-and that is its floor; a think is 750 to 1250 and a machine's step 240.
-Keeping the answer for a think when a machine is already facing you would
-take another two or three hundred off -- and would not be the same game tick
-for tick, so it wants the scripts run again.  You pushing at a machine that
-will not move is 600 a tick, which nobody does for long.
+### 4. Room, if more is ever wanted of that
+
+904 bytes, so the next thing can be written before it is paid for.  The
+passes unrolled a machine at a time are still the couple of hundred bytes
+they were, at the price of the speed they bought.
 
 ---
 
@@ -473,3 +616,9 @@ they want instead.
 
 **Slower guns, to make up for machines that stand abreast.**  Tried: not one
 scripted game in thirty-two went differently.  See above.
+
+**A cheap look before the exact one, when you ask a machine if you may
+step.**  Tried: dearer.  See above.
+
+**Holding fire on a kept answer.**  Tried: three shells fewer in 123, and
+nothing saved by it.  See above.

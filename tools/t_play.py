@@ -9,7 +9,7 @@ import math
 import os
 import sys
 
-from harness import (build, boot, tap, run_to, setw, word, s16, BUILD,
+from harness import (build, boot, tap, run_to, setw, word, s16, call, BUILD,
                      K_SPACE, K_UP, K_LEFT, K_RIGHT, K_ESC)
 import shots
 
@@ -157,6 +157,86 @@ x, z = epos(c, 0)
 want = round(math.atan2(-x, -2560 - z) * 32 / math.pi) % 64
 check("a machine that is not facing you turns until it is", abs(yaw - want) <= 2,
       "  heading %d, you bear %d" % (yaw, want))
+
+
+def think(cpc, slot=0):
+    """Play ticks up to and including that machine's next think."""
+    k = est(cpc, slot, 3)
+    for _ in range(8):
+        call(cpc, S["TICK"])
+        if est(cpc, slot, 3) != k:
+            return
+    raise SystemExit("machine %d never thought" % slot)
+
+
+def heading(cpc, slot=0):
+    return cpc.read_ram(S["ENEMYDAT"] + slot * 12 + 6, 1)[0]
+
+
+# which way to turn is asked every other think by a Tank that has you dead
+# ahead, and every think by one that has not.  (The hull is so that the
+# shell the sector was started with does not end the case.)
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 1500, yaw=32, hull=200)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.write_ram(S["ESTATE"] + 15, bytes([0x11]))     # hardly moving
+for _ in range(6):
+    think(c)
+    if est(c, 0, 6):
+        break
+y0 = heading(c)
+kept = est(c, 0, 6)
+setw(c, S["CAMX"], 1500)                         # and you are suddenly well off to one side
+think(c)
+y1, k1 = heading(c), est(c, 0, 6)
+think(c)
+y2 = heading(c)
+think(c)
+y3 = heading(c)
+check("a Tank facing you keeps that for one think", kept == 1 and y1 == y0 and k1 == 0,
+      "  heading %d -> %d" % (y0, y1))
+check("and asks again on the next, and on every one while it turns",
+      (y2 - y1) % 64 in (1, 63) and (y3 - y2) % 64 == (y2 - y1) % 64,
+      "  %d %d %d" % (y1, y2, y3))
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 1500, yaw=32, hull=200)
+c.write_ram(S["ESTATE"] + 3, bytes([5]))
+c.write_ram(S["ESTATE"] + 15, bytes([0x11]))
+c.write_ram(S["PLIVES"], bytes([9]))
+reload = c.read_ram(S["ETYPE"] + TANK * 10 + 8, 1)[0]
+fired = []
+for i in range(3 * reload + 12):
+    k = est(c, 0, 3)
+    c.write_ram(S["PLIVES"], bytes([9]))
+    if k:
+        think(c)
+    else:                                        # nothing to see it think by: four ticks is one
+        for _ in range(4):
+            call(c, S["TICK"])
+    if est(c, 0, 3) > k:
+        fired.append(i)
+gaps = set(b - a for a, b in zip(fired, fired[1:]))
+check("it fires as often as its gun allows, kept answer or not", len(fired) >= 3 and gaps == {reload},
+      "  on thinks %s, its gun takes %d" % (fired, reload))
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 2200, yaw=32, hull=200)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+rock(c, 0, -2560 + 2200 - 384)                   # cover right in front of it
+bumped = stale = 0
+for _ in range(12):
+    c.write_ram(S["ESTATE"] + 6, bytes([1]))     # as if it had just had you dead ahead
+    y = heading(c)
+    think(c)
+    if (heading(c) - y) % 64 in (2, 62):         # it turned on the spot, to go round
+        bumped += 1
+        stale += est(c, 0, 6)
+check("one that turns to go round something keeps nothing", bumped >= 1 and stale == 0,
+      "  %d such thinks" % bumped)
 
 
 def wall(cpc):
