@@ -203,8 +203,52 @@ worth half a millisecond at best, and was not written.)
 
 Two decisions from before all that still do a good deal of the work.  You
 are looking out of the tank through a **slit 96 by 120**, a little over a
-third of the screen, and everything round it is hull, drawn once.  And
+third of the screen, and everything round it is hull, put up once.  And
 objects are **culled before they are rotated, not after**.
+
+## The inside of the tank
+
+The hull round the slit is a picture, drawn in
+[Aseprite](https://www.aseprite.org): `art/cockpit.aseprite`, and
+`art/cockpit.png` exported from it, which is what the build reads.
+`art/cockpit.lua` is the script that first drew it, through Aseprite's own
+scripting.  To change it, open the `.aseprite`, draw, export the PNG over the
+old one and `make`.  The picture keeps three promises, and
+`tools/mkhull.py` names the first pixel that breaks one:
+
+- it uses the game's sixteen pens, which are the file's palette;
+- its right half is its left half in a mirror -- the game keeps the left
+  and reflects it;
+- it is black where the game writes: the slit, the glass on the left that
+  the score and the hull are on, the scanner's glass on the right, and the
+  window in the middle that the orders are counted in.  A layer that is not
+  shown, *where the game writes*, marks them.
+
+Pen 2, bright blue, is the one pen nothing in the world is ever drawn in,
+so it is the hull's alone.
+
+It had to cost next to nothing, because that is what there was: 904 bytes
+of room, and no RAM that was not spoken for.  The left half is 5120 bytes
+of screen -- the lintel over the slit, the wall beside it, the dash under
+it -- and it is packed into **740**.  A piece is a string of tokens: so many
+bytes as they are, so many the same as the row above, so many the same as
+the byte before, so many from further back.  Every way of cutting a piece
+into tokens is priced and the cheapest is the one written; a picture made
+of plates, rivets and slats is mostly the row above.
+
+And it is not in the program's room at all.  The display list had 2048
+bytes, and the fullest it has been seen, with a monkey at the controls of
+every sector, is 194.  It has 1024 now and the picture is kept in the other
+half.  The file carries it above the tables, where the second screen is
+going to be, and the first thing the game does is bring it down -- so the
+file is 740 bytes longer, which is a thirteenth block on the tape, and the
+program has 896 bytes to grow into where it had 904.
+
+A sector begins by unpacking the three pieces into the map of the ground,
+which nothing is using just then, and copying each into both buffers, the
+right half backwards with the two pixels of every byte changed over.  That
+is four tenths of a second, once a sector; the lines it replaced took an
+eighth.
 
 ## What is checked, and how
 
@@ -248,6 +292,14 @@ game's mark on it is never written at all.  `t_soak.py` leaves a monkey at
 the controls for a minute in every sector and then ten minutes of the whole
 game, and checks the machine is still the game.
 
+`tools/t_hull.py` starts a sector and reads both buffers back a pixel at a
+time against the PNG: the packing, the unpacking on the Z80 and the
+reflection are all in that one comparison.  Then that the figures are on
+the glass and the horizon is laid across the slit, that PAUSED comes and
+goes and takes nothing with it, that a sector with a beacon has its line --
+and that a display list with sixty-four lines too many stops at 768 bytes,
+with the picture behind it as it was.
+
 All of that is one emulator, and an emulator is somebody's reading of the
 machine.  So `tools/t_cap32.py` puts the same disc in a second one,
 Caprice32, and walks it through what leans hardest on the hardware being
@@ -256,7 +308,7 @@ swapped from the frame interrupt, the keyboard read under that interrupt,
 and the disc controller talked to directly -- a score is put on the roll,
 the machine is reset, the disc is run again, and the title has to show the
 new name.  Then the tape goes into the same emulator set up as a 464: 64K,
-no disc ROM, BASIC 1.0.  `RUN""`, PLAY, twelve blocks, the title.
+no disc ROM, BASIC 1.0.  `RUN""`, PLAY, thirteen blocks, the title.
 
 That is what caught the real bugs.  From before: an `add a,a` that
 overflowed on screen row 199, an `add hl,de` that ate the carry picking a
@@ -264,7 +316,12 @@ pixel mask, a clamp that compared signed positions with an unsigned
 subtract.  Then: an interrupt handler that did not save the flags, so that
 once in a while a compare and its jump disagreed and the keyboard scan ran
 on over the font; an assembler that does its sums in floating point, so that
-`68/8` was 8.5 and the horizon was put back one row too low.
+`68/8` was 8.5 and the horizon was put back one row too low.  The same
+sums twice more when the hull became a picture: `127/4` marked the wrong
+columns for the horizon's first clear, which the new test caught, and
+`DLEND/256` -- the page the display list stops in -- had come out one page
+too high ever since it was written.  That had never mattered, because the
+list never got there; it would have, once the picture was put behind it.
 
 And the worst of them, which every test passed for as long as the tests put
 machines dead in front of the gun: **the steering had its sign wrong.**  A
@@ -308,12 +365,14 @@ game/hud.asm       sights, panel, scanner
 game/sound.asm     the AY in a sector: engine, gun, warning, blast
 game/music.asm     the AY everywhere else: three voices, off the interrupt
 game/flow.asm      the title, the keys, the briefing, the base, the roll
-game/cockpit.asm   the hull you are sitting inside
+game/cockpit.asm   the hull you are sitting inside: its picture, unpacked
+art/cockpit.aseprite  that picture, in Aseprite; cockpit.png is its export
 game/text.asm      two faces: a panel font, and a stroke font for the title
 tools/gen3d.py     writes src/gen_tab3d.inc
 tools/prims.py     the primitive catalogue: footprints, heights, edges, faces
 tools/genfont.py   writes game/font.inc
 tools/gentune.py   writes game/tune.inc, from the tune written out as bars
+tools/mkhull.py    writes game/hull.inc, from art/cockpit.png
 tools/mkdsk.py     writes build/steel.dsk
 tools/mkcdt.py     writes build/steel.cdt
 tools/harness.py   builds, boots a headless CPC and gets into a sector
@@ -324,13 +383,16 @@ tools/t_tick.py    what a tick costs, with them alive
 Where it all is, with both ROMs out:
 
 ```
-&0100   scratch: screen rows, vertices, corners, bands, the display list
+&0100   scratch: screen rows, vertices, corners, bands
+&0600   the display list: 1024 bytes, and no line is begun past 768
+&0A00   the picture of the hull, packed: 740 bytes, brought down at the start
 &0E00   what the game keeps -- objects, machines, shells -- cleared at the start
 &0F80   the stack: 128 bytes, and 48 is the deepest it has been seen
 &1000   the map of the ground, 64 by 64
 &2000   the program, growing up; make disc says how much room is left
 &6CE0   the tables and the primitive catalogue, ending at &7FFD
-&8000   one screen; the other is at &C000
+&8000   one screen; the other is at &C000.  The file runs on into this
+        one for as long as it takes to load: the hull's picture
 ```
 
 The tables and the primitive catalogue began in

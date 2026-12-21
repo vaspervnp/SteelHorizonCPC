@@ -6,8 +6,8 @@
 ; and inside the reach of your shell they turn yellow and grow four corners,
 ; which is something the player used to have to guess.
 ;
-; None of the dashboard is inside the slit, and none of it is drawn unless
-; it has changed: each buffer remembers the figures it is showing and is
+; None of the dashboard is inside the slit, all of it is on the black glass
+; of the hull's picture, and none of it is drawn unless it has changed: each buffer remembers the figures it is showing and is
 ; only touched when the game's own are different.
 ; ---------------------------------------------------------------------------
 SIGHT
@@ -152,7 +152,7 @@ PAHL
     cp (ix+PS_HULL)
     jr z,PAOB
     ld (ix+PS_HULL),a
-    ld bc,166*256+6         ; where: the row, and the first column
+    ld bc,163*256+10        ; where: the row, and the first column
     ld d,a
     ld a,(PENTAB+11)
     call PIPS
@@ -162,18 +162,18 @@ PAOB
     jr z,PABC
     ld (ix+PS_OBJ),a
     push af
-    ld a,36
+    ld a,86
     ld (crx0),a
-    ld a,47
+    ld a,97
     ld (crx1),a
-    ld a,178
+    ld a,140
     ld (cry0),a
-    ld a,182
+    ld a,144
     ld (cry1),a
     call CLSRECT
     ld a,(PENTAB+8)
-    ld b,36
-    ld c,178
+    ld b,87
+    ld c,140
     call TXAT
     pop af
     call PUTDEC2
@@ -185,7 +185,7 @@ PABC
     cp (ix+PS_BCN)
     jp z,RADAR
     ld (ix+PS_BCN),a
-    ld bc,186*256+42
+    ld bc,176*256+10
     ld d,a
     ld a,(PENTAB+8)
     call PIPS
@@ -216,18 +216,18 @@ OV2
     ret
 
 PSCORE
-    ld a,6
+    ld a,10
     ld (crx0),a
-    ld a,30
+    ld a,31
     ld (crx1),a
-    ld a,144
-    ld (cry0),a
     ld a,149
+    ld (cry0),a
+    ld a,153
     ld (cry1),a
     call CLSRECT
     ld a,(PENTAB+8)
-    ld b,8
-    ld c,144
+    ld b,11
+    ld c,149
     call TXAT
     ld hl,score
     jp PUTBCD
@@ -242,7 +242,7 @@ PIPS
     ld (crx1),a
     ld a,b
     ld (cry0),a
-    add a,7
+    add a,4
     ld (cry1),a
     push bc
     push de

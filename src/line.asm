@@ -777,7 +777,7 @@ CLDR1
 EMIT                        ; L,H = one end, E,D = the other
     ld bc,(dlp)
     ld a,b
-    cp DLEND/256
+    cp DLFULL
     ret nc                  ; the list is full: the line is not drawn
     ld a,l
     ld (bc),a

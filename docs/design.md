@@ -276,9 +276,17 @@ matters to a Z80.
 
 The **viewport** is the other half of it.  You are looking out of a tank,
 through a slit 96 by 120 -- three fifths of the screen each way, a little
-over a third of its area.  Everything round it is hull, drawn once into each
-of the two buffers when a sector begins and never touched again.  The game
-looks more like itself for it, and draws a third of the pixels.
+over a third of its area.  Everything round it is hull, put into each of the
+two buffers when a sector begins and never touched again.  The game looks
+more like itself for it, and draws a third of the pixels.
+
+The hull is a picture, drawn in Aseprite and kept as 740 bytes: its left
+half, packed, which is reflected to make the right.  So it is the same on
+both sides, and the dashboard is laid out to suit -- two pieces of glass, the
+score and the hull on the left one and the scanner on the right, with what
+the orders count in a window between them, under the sights, where the eye
+already is.  The game only ever writes on that glass, which is black, so
+nothing it writes has to know what the picture looks like.
 
 ## How hard it is, and how that was set
 

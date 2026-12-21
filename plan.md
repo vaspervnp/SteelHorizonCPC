@@ -21,10 +21,11 @@ a fiftieth of a second of the game costs **1.4 to 2.0 milliseconds** -- it
 was 2.0 to 3.7 -- and a frame in a fight plays two to four of them on top of
 its picture.  `tools/t_tick.py` stages five fights and times it.
 
-The binary is 24573 bytes at `&2000`, whatever is in it: the tables stand at
-the top of it, against the second screen, and the program grows up towards
-them with **904 bytes** still to grow into.  It had 494.  `make test`
-passes, 136 checks; `make
+The program and its tables are 24573 bytes at `&2000`, whatever is in them:
+the tables stand at the top, against the second screen, and the program
+grows up towards them with **896 bytes** still to grow into.  It had 494.
+Behind them the file carries the picture of the hull, 740 bytes more.
+`make test` passes, 155 checks; `make
 soak` passes: a minute of random keys in each of the nine sectors, then ten
 minutes of the whole game.  `make cap32` passes: the disc on a 6128 and the
 tape on a 464, in a second emulator.
@@ -262,7 +263,7 @@ words once now and looks at the keys every fiftieth.
 ### 8. A tape, and a 464
 
 `make tape` writes `build/steel.cdt`: the one file in twelve blocks at 2000
-baud, about three minutes.  `RUN""` and PLAY.  The game ran on a 464 as it
+baud -- thirteen, since the hull's picture came with it -- about three minutes.  `RUN""` and PLAY.  The game ran on a 464 as it
 stood; the tape was all it lacked.
 
 ### 9. You and the machines are solid
@@ -543,6 +544,85 @@ usually near enough to get past the look.
 
 ---
 
+## Done after that: the inside of the tank, as a picture
+
+Asked for: the inside of the tank as graphics with some detail to them,
+made in Aseprite.  It was twenty-six lines out of a table.
+
+**The picture.**  `art/cockpit.aseprite`, 160 by 200 in the sixteen pens,
+drawn through Aseprite's scripting by `art/cockpit.lua` and exported as
+`art/cockpit.png`, which is what the build reads -- so it can be changed by
+hand in Aseprite and exported again, and the script is then only how it
+began.  A wall each side of the slit: a rib, plates with their seams and
+rivets, a conduit clamped to them, a gauge, two lamps, a lever in its slot,
+a grille, the maker's plate, a caution plate.  A frame round the slit with
+its bolts and mitres.  A dash: two pieces of glass in their bezels, a
+window between them, a dial, six lamps, slats and chevrons.  It is a
+script's drawing, and somebody with the file open could draw a better one;
+everything it has to go through is there.
+
+**Three promises**, which `tools/mkhull.py` checks and reports by the pixel:
+the sixteen pens and no others; the right half the mirror of the left; and
+black wherever the game writes.
+
+**What moved on the dashboard.**  The score, the hull and, where there is
+one, the beacon are on the left glass.  What the orders count is in the
+window in the middle, under the sights.  The scanner is where it was, on
+the right glass, without its label.  PAUSED is written across the top of
+the scanner, which puts its own dots back.
+
+**What it cost, measured.**
+
+| | before | now |
+| --- | --- | --- |
+| the hull, in the file | 131 bytes of line table | 740 bytes of picture, for 5120 of screen |
+| room for the program to grow into | 904 | 896 |
+| the file | 24573 | 25316 |
+| the tape | twelve blocks | thirteen |
+| the display list | 2048 bytes | 1024, and no line begun past 768 |
+| putting the hull up, both buffers | 125 ms | 403 ms, once a sector |
+| a frame: open ground, field, close, busy | 12092, 42071, 45156, 63002 | 12087, 42099, 45126, 63061 |
+| a tick, the five staged fights | 1427 to 1979 | the same, to the microsecond |
+
+**Where the room came from.**  Not from the 904.  The display list had 2048
+bytes; the fullest it gets was measured -- a monkey at the controls for
+fifty seconds of each sector and four minutes of the whole game, the list's
+length read every fiftieth of a second -- and is **194**.  Three machines
+parked in front of the gun are 114.  So the list has half of what it had,
+and the picture is kept packed in the other half, from `&0A00`.  It cannot
+be assembled there, because that is below where the file loads; the file
+carries it above the tables, where the second screen is going to be, and
+`START` brings it down before either screen is cleared.  It is unpacked
+into the map of the ground, which nothing is using between one sector and
+the next, and copied from there.
+
+The packing is its own: so many bytes as they are, so many the same as the
+row above, as the byte before, or from further back, with the cheapest of
+all the ways of cutting a piece into those.  The three pieces come to 46,
+351 and 334 bytes.  The unpacker is 75 bytes, what puts a piece on the
+screen and reflects it 72, and what sends the three pieces through both 52;
+the line table and the routine that drew it were nearly as much, which is
+why the program is only eight bytes longer.
+
+**What it found.**  Rasm does its sums in floating point, and has caught
+this project before.  `DLEND/256`, the page at which the display list stops
+taking lines, had come out a page too high ever since it was written: the
+list would have run four bytes into the variables before it stopped.  It
+never got within a kilobyte of there.  With the picture put straight after
+the list it would have mattered, so the limit is now a page number and
+`tools/t_hull.py` fills the list and looks.  And my own `127/4`, marking
+the row the horizon is in so that the first clear lays it across the slit,
+marked the wrong columns; the same test caught that, and nothing else did,
+because the picture test leaves the horizon out.
+
+**Checks.**  `tools/t_hull.py`, nineteen of them: both buffers against the
+PNG pixel for pixel, the figures on the glass, the horizon, the pause, a
+sector with a beacon, the full list.  `make test`, `make soak` and
+`make cap32` pass with it: AMSDOS on a 6128 loads the longer file, and a 464
+loads its thirteen blocks.
+
+---
+
 ## Left
 
 In the order I would do them.
@@ -588,9 +668,10 @@ Dreadnought's turret ask which way to turn every think still.
 
 ### 4. Room, if more is ever wanted of that
 
-904 bytes, so the next thing can be written before it is paid for.  The
-passes unrolled a machine at a time are still the couple of hundred bytes
-they were, at the price of the speed they bought.
+896 bytes, so the next thing can be written before it is paid for, and 284
+more beside the picture of the hull, which a richer picture would want
+first.  The passes unrolled a machine at a time are still the couple of
+hundred bytes they were, at the price of the speed they bought.
 
 ---
 

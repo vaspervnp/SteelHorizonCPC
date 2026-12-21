@@ -41,10 +41,20 @@ BANDS   defs 192
 NBANDS  equ 25
 
 ; the frame that is being worked out, as a list of lines: four bytes a line,
-; and two for a change of pen
+; and two for a change of pen.  No line is added once the list is past its
+; third page, which is 768 bytes; the fullest it has been seen, with a monkey
+; at the controls of every sector, is 194.
     align 256
-DLIST   defs 2048
-DLEND   equ DLIST+2048-8
+DLIST   defs 1024
+DLFULL  equ (DLIST>>8)+3    ; the page no line is begun in: the fourth is left
+                            ; for the last line and the changes of pen after it
+
+; It used to be twice that, and the half it never reached is where the
+; picture of the hull is kept, packed.  That comes in with the program but
+; not inside it: it is loaded where the second screen is going to be, and
+; START brings it down here before either screen is cleared.
+HULLAT  equ DLIST+1024
+HULLHI  equ #8000
 
 ; What is left under the stack is for whatever else starts as nought and has
 ; no need to be in the file: the objects, what is kept about each machine and

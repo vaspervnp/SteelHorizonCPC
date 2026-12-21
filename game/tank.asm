@@ -764,6 +764,10 @@ flife   defb 0
 START
     di
     ld sp,STACK
+    ld hl,HULLHI            ; the hull's picture, from where it was loaded
+    ld de,HULLPK            ; to where it is kept
+    ld bc,HULLEND-HULLPK
+    ldir
     call RAMINIT
     call SCRINIT
     call SNDINIT
@@ -823,8 +827,9 @@ GMD1
 ; not there at the end to say so, 2 if you gave it up.
 ; ---------------------------------------------------------------------------
 SECTOR
+    call BOTHCLR            ; the briefing must not show through the slit
+    call HULL               ; unpacked in the map, so before there is one
     call SECSETUP
-    call BOTHCLR            ; the briefing must not show through the hull
     call PANELNEW
     xor a
     ld (lbase),a
@@ -945,8 +950,8 @@ PAUSE
     ld a,(lbase)            ; write on the buffer that is on show
     xor #C0
     ld (lbase),a
-    call PUTI
-    defb 8,52,188
+    call PUTI               ; across the top of the scanner, which puts
+    defb 8,115,144          ; its own dots back
     defw T_PAUSED
 PAU1
     call INPUT
@@ -966,13 +971,13 @@ PAU3
     bit I_PAUSE,a
     jr nz,PAU3
 PAU4
-    ld a,52
+    ld a,114
     ld (crx0),a
-    ld a,82
+    ld a,145
     ld (crx1),a
-    ld a,188
+    ld a,144
     ld (cry0),a
-    ld a,193
+    ld a,148
     ld (cry1),a
     call CLSRECT
     ld a,(lbase)
@@ -1123,3 +1128,9 @@ RAMTOP  equ ramat
     assert RAMTOP <= RAMLIM
 CODEEND
     assert CODEEND <= V3D_TABLES
+
+; --- and last, what is kept at HULLAT and loaded at HULLHI ------------------
+    org HULLAT,HULLHI
+    include "hull.inc"
+HULLEND
+    assert HULLEND <= RAMVARS

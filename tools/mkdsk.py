@@ -120,8 +120,12 @@ def main():
             sym[p[0].upper()] = int(p[1][1:], 16)
     at = sym["LOADADR"]
     body = open(os.path.join(build, "tank.bin"), "rb").read()
-    if at + len(body) > 0x8000:
-        sys.exit("the game runs into the second screen: %04X" % (at + len(body)))
+    # The program and its tables stop three bytes short of the second screen,
+    # and the build sees to that.  The picture of the hull is loaded above
+    # them, where that screen is going to be, and what it must keep clear of
+    # is what the firmware and AMSDOS hold on to while they load it.
+    if at + len(body) > 0xA600:
+        sys.exit("the game runs into the firmware's own memory: %04X" % (at + len(body)))
     body = bytearray(body)
     loader = ('10 MEMORY &%X:LOAD"TANK.BIN",&%X:CALL &%X\r\n' % (at - 1, at, at)).encode()
     loader += b"\x1A"

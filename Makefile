@@ -4,7 +4,7 @@ ENGINE = src/vec3d.asm src/line.asm src/render.asm src/cpc.asm src/fdc.asm src/r
          src/gen_tab3d.inc
 GAME   = game/tank.asm game/flow.asm game/cockpit.asm game/text.asm game/font.inc \
          game/world.asm game/enemy.asm game/shots.asm game/hud.asm game/sound.asm \
-         game/music.asm game/tune.inc
+         game/music.asm game/tune.inc game/hull.inc
 
 all: build/tank.bin
 
@@ -16,6 +16,10 @@ game/font.inc: tools/genfont.py
 
 game/tune.inc: tools/gentune.py
 	python3 tools/gentune.py
+
+# the inside of the tank: art/cockpit.aseprite, exported from Aseprite
+game/hull.inc: art/cockpit.png tools/mkhull.py
+	python3 tools/mkhull.py
 
 build/tank.bin: $(GAME) $(ENGINE)
 	@mkdir -p build
@@ -31,6 +35,7 @@ test: all build/vec3d.bin
 	python3 tools/t_z80.py
 	python3 tools/t_line.py
 	python3 tools/t_scene.py
+	python3 tools/t_hull.py
 	python3 tools/t_play.py
 	python3 tools/t_flow.py
 	python3 tools/t_disc.py

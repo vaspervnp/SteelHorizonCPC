@@ -16,7 +16,7 @@ again, and the title has to show the new best -- which it can only do if the
 sector was really written and really read back.
 
 And the tape goes into the same emulator set up as a 464 -- 64K, no disc
-ROM, BASIC 1.0 -- where RUN"" has to ask for PLAY, load twelve blocks, and
+ROM, BASIC 1.0 -- where RUN"" has to ask for PLAY, load thirteen blocks, and
 end up at the title.
 
     python3 tools/t_cap32.py [disc|tape]     needs the caprice32 snap and xvfb-run
