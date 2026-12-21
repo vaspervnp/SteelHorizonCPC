@@ -27,10 +27,10 @@ ETDREAD equ 4
 ; The speed is two shifts of the unit step, added: the high nibble and the
 ; low one, nought for none.  A shift of n is 2^(n-1) units a move.
 ETYPE
-    defb P_PRISM6, 1,1,2, 15, 1, #65, #01, 50, 0
-    defb P_BOX,    1,2,1,  3, 1, #53, #02, 40, 3
+    defb P_PRISM6, 1,1,2, 15, 1, #65, #01, 70, 0
+    defb P_BOX,    1,2,1,  3, 1, #53, #02, 60, 3
     defb P_OCTA,   1,1,2, 13, 1, #75, #02,  0, 0
-    defb P_BOX,    2,2,2,  4, 3, #42, #05, 20, 5
+    defb P_BOX,    2,2,2,  4, 3, #42, #05, 34, 5
     defb P_PRISM8, 2,2,2,  9, 6, #31, #20, 45, 4
 ETSZ    equ 10
 
@@ -40,9 +40,10 @@ E_TYPE  equ 1
 E_HULL  equ 2
 E_COOL  equ 3               ; thinks until it may fire, or come in
 E_BLAST equ 4
-E_MODE  equ 5               ; a Scout: 0 circling, 1 turning in to fire
+E_MODE  equ 5               ; a Scout: 0 circling, 1 turning in to fire;
+                            ; the rest: thinks left of looking for a shot
 E_TIM   equ 6
-E_AVOID equ 7               ; thinks left of steering round something
+E_AVOID equ 7               ; going round something: see ENTHINK
 E_WORTH equ 8
 E_FX    equ 9               ; the fractions of its position
 E_FZ    equ 10
@@ -52,20 +53,22 @@ E_SPEED equ 15
 ESZ     equ 16
 
 ESTATE  defs NENEMY*ESZ
-EOBJ    defw ENEMYDAT, ENEMYDAT+OBJSZ, ENEMYDAT+2*OBJSZ
+EOBJ    defw ENEMYDAT, ESTATE               ; each machine's object and state
+        defw ENEMYDAT+OBJSZ, ESTATE+ESZ
+        defw ENEMYDAT+2*OBJSZ, ESTATE+2*ESZ
 
 ENINIT                      ; every slot empty; they come in one at a time
     ld iy,ESTATE
     ld ix,ENEMYDAT
     ld b,NENEMY
-    ld c,12
-ENI1
+    ld c,30                 ; the first comes in after a couple of seconds,
+ENI1                        ; the rest two seconds apart
     ld (iy+E_ALIVE),0
     ld (iy+E_COOL),c
     ld (ix+0),#FF
     ld (ix+1),K_ENEMY
     ld a,c
-    add a,18
+    add a,25
     ld c,a
     ld de,OBJSZ
     add ix,de
@@ -81,40 +84,39 @@ ENI1
 ENSLOT                      ; A = which machine -> IX its object, IY its state
     ld (eidx),a
     add a,a
+    add a,a
     ld e,a
     ld d,0
     ld hl,EOBJ
     add hl,de
-    ld a,(hl)
+    ld e,(hl)
     inc hl
-    ld h,(hl)
-    ld l,a
-    push hl
+    ld d,(hl)
+    inc hl
+    push de
     pop ix
-    ld a,(eidx)
-    add a,a
-    add a,a
-    add a,a
-    add a,a
-    ld e,a
-    ld iy,ESTATE
-    add iy,de
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    push de
+    pop iy
     ret
 
 ; ---------------------------------------------------------------------------
 ; ENMOVE -- every machine that is driving takes its step.
 ; ---------------------------------------------------------------------------
 ENMOVE
-    xor a
+    ld ix,ENEMYDAT
+    ld iy,ESTATE
+    ld b,NENEMY
 ENM1
-    push af
-    call ENSLOT
+    push bc
     ld a,(iy+E_ALIVE)
     dec a
     jr z,ENM2
     dec a
     call z,ENWRECK
-    jr ENM9
+    jp ENM9
 ENM2
     ; x, with its fraction; each axis on its own, so a wall is slid along
     ld a,(iy+E_VX+1)
@@ -134,12 +136,16 @@ ENM2
     call FREEAT
     pop bc
     jr nz,ENM3
+    push bc
+    call EMEETS             ; and you are in the way as much as a wall is
+    pop bc
+    jr nz,ENM4
     ld (ix+2),l
     ld (ix+3),h
     ld (iy+E_FX),c
     jr ENM4
 ENM3
-    ld (iy+E_AVOID),6       ; something in the way: steer round it a while
+    set AV_BUMPB,(iy+E_AVOID)   ; it has driven into something
 ENM4
     ld a,(iy+E_VZ+1)
     ld e,a
@@ -159,12 +165,16 @@ ENM4
     call FREEAT
     pop bc
     jr nz,ENM5
+    push bc
+    call EMEETS
+    pop bc
+    jr nz,ENM6
     ld (ix+4),e
     ld (ix+5),d
     ld (iy+E_FZ),c
     jr ENM6
 ENM5
-    ld (iy+E_AVOID),6
+    set AV_BUMPB,(iy+E_AVOID)
 ENM6
     ld a,(iy+E_TYPE)
     cp ETDREAD
@@ -176,11 +186,166 @@ ENM6
     ld h,(ix+5)
     ld (TURRETDAT+4),hl
 ENM9
-    pop af
-    inc a
-    cp NENEMY
+    ld de,OBJSZ
+    add ix,de
+    ld de,ESZ
+    add iy,de
+    pop bc
+    dec b
     jp nz,ENM1
     ret
+
+; ---------------------------------------------------------------------------
+; You and the machines are solid to each other.  A machine takes up a square
+; a cell wider all round than the thing itself -- which is also what keeps it
+; out past the near plane, so it is never seen cut through -- and neither of
+; you may step into the other.  Two that are already on top of each other
+; may always move, or they could never part.  A Drone is not in the way of
+; anything: it is a shell, and meeting you is what it is for.
+;
+;   MEETS    you, at (HL, DE): NZ if that is inside a machine
+;   EMEETS   the machine IX/IY, at (HL, DE): NZ if that is on top of you;
+;            HL and DE come back as they went in
+; ---------------------------------------------------------------------------
+MEETS
+    ld (mtx),hl
+    ld (mtz),de
+    ld ix,ENEMYDAT
+    ld iy,ESTATE
+    ld b,NENEMY
+MT1
+    push bc
+    ld a,(iy+E_ALIVE)
+    dec a
+    jr nz,MT8
+    ld a,(iy+E_TYPE)
+    cp ETDRONE
+    jr z,MT8
+    ld a,(mtx+1)            ; nowhere near it?  Then that is all
+    sub (ix+3)
+    add a,3
+    cp 6
+    jr nc,MT8
+    ld a,(mtz+1)
+    sub (ix+5)
+    add a,3
+    cp 6
+    jr nc,MT8
+    call MTRAD
+    ld l,(ix+2)
+    ld h,(ix+3)
+    ld (mbx),hl
+    ld l,(ix+4)
+    ld h,(ix+5)
+    ld (mbz),hl
+    ld hl,(mtx)
+    ld de,(mtz)
+    call INBOX
+    jr nc,MT8
+    ld hl,(camx)
+    ld de,(camz)
+    call INBOX
+    jr c,MT8                ; on top of it already
+    pop bc
+    or 1
+    ret
+MT8
+    ld de,OBJSZ
+    add ix,de
+    ld de,ESZ
+    add iy,de
+    pop bc
+    djnz MT1
+    xor a
+    ret
+
+EMEETS
+    ld a,(iy+E_TYPE)
+    cp ETDRONE
+    jr z,EMT0
+    ld a,(camx+1)
+    sub h
+    add a,3
+    cp 6
+    jr nc,EMT0
+    ld a,(camz+1)
+    sub d
+    add a,3
+    cp 6
+    jr nc,EMT0
+    push hl
+    push de
+    call MTRAD
+    ld hl,(camx)
+    ld (mbx),hl
+    ld hl,(camz)
+    ld (mbz),hl
+    pop de
+    pop hl
+    push hl
+    push de
+    call INBOX
+    jr nc,EMT1
+    ld l,(ix+2)
+    ld h,(ix+3)
+    ld e,(ix+4)
+    ld d,(ix+5)
+    call INBOX
+    jr c,EMT1               ; on top of you already
+    pop de
+    pop hl
+    or 1
+    ret
+EMT1
+    pop de
+    pop hl
+EMT0
+    xor a
+    ret
+
+MTRAD                       ; how far out this machine keeps things: its
+    ld a,(ix+7)             ; longer half, and a cell
+    cp (ix+8)
+    jr nc,MTR1
+    ld a,(ix+8)
+MTR1
+    add a,2
+    ld l,0
+    srl a
+    rr l
+    ld h,a                  ; in half-cells, so times 128
+    ld (mtr),hl
+    add hl,hl
+    ld (mtr2),hl
+    ret
+
+INBOX                       ; carry if (HL, DE) is within that of (mbx, mbz)
+    ld bc,(mbx)
+    or a
+    sbc hl,bc
+    ld bc,(mtr)
+    add hl,bc
+    ld bc,(mtr2)
+    or a
+    sbc hl,bc               ; -R <= d < R is one unsigned compare
+    ret nc
+    ex de,hl
+    ld bc,(mbz)
+    or a
+    sbc hl,bc
+    ld bc,(mtr)
+    add hl,bc
+    ld bc,(mtr2)
+    or a
+    sbc hl,bc
+    ret
+
+mtx     defw 0
+mtz     defw 0
+mbx     defw 0
+mbz     defw 0
+mtr     defw 0
+mtr2    defw 0
 
 ENWRECK                     ; a machine coming apart: its edges fly, then go
     dec (iy+E_BLAST)
@@ -201,6 +366,11 @@ ENW1
     ret
 
 BLASTLEN equ 12
+RESTLESS equ 20             ; thinks a machine goes looking for a shot
+GUNRANGE equ 7              ; cells: nearer than this and they will fire
+DRONETURN equ 7             ; thinks a Drone turns one way before it stops to
+FIRSTSHOT equ 55            ; thinks before a machine that has just come in
+                            ; may fire: long enough to find it and turn
 
 ; ---------------------------------------------------------------------------
 ; ENTHINK -- one machine decides what to do next.  A = which.
@@ -250,16 +420,87 @@ ENT2
     ld (edist),a
     ld a,1
     ld (emove),a
-    ; --- steering round something comes before everything else ---
-    ld a,(iy+E_AVOID)
+    call ENSTAND            ; near enough to stand and trade: then it only turns
+    ; --- finding a way round what is in the way ---
+    ; It feels a cell and a half ahead on the map of the ground.  Met with
+    ; something, it stops and turns on the spot, to whichever side is open,
+    ; until the way ahead is clear; then it drives along the thing for as
+    ; long as it is still there at its shoulder, and only then turns back
+    ; for its quarry.  It remembers for a couple of seconds which way round
+    ; it was going, so that the next corner of the same wall is taken the
+    ; same way and not back the way it came.
+    ld a,(emove)
     or a
-    jr z,ENT3
-    dec (iy+E_AVOID)
+    jp z,ENTCLR             ; standing: there is nothing to go round
+    ld a,(edist)
+    cp 3
+    jp c,ENTCLR             ; the quarry is right there: straight at it
+    bit AV_BUMPB,(iy+E_AVOID)
+    jr nz,ENTB
+    ld a,(iy+E_AVOID)       ; with nothing on its mind it feels ahead on
+    and AV_COUNT            ; every other think, which is still six times
+    jr nz,ENTF              ; a second and half of what feeling costs
+    ld a,(tcnt)
+    and 4
+    jr nz,ENT3
+ENTF
     ld a,(ix+6)
-    inc a
+    call ENFEEL
+    jr nz,ENTB
+    ld a,(iy+E_AVOID)       ; the way ahead is open
+    and AV_COUNT
+    jr z,ENT3               ; and it has nothing on its mind
+    cp AV_MEM+1
+    jr c,ENTM
+    bit AV_SIDEB,(iy+E_AVOID)
+    ld a,(ix+6)             ; going round: is the thing still at its shoulder?
+    jr nz,ENTI1
+    sub 16
+ENTI1
+    add a,8
+    and 63
+    call ENFEEL
+    jr z,ENTI2
+    dec (iy+E_AVOID)        ; it is: straight on, alongside it
+    jp ENGO
+ENTI2
+    ld a,(iy+E_AVOID)       ; it has fallen away: back to the quarry, with
+    and AV_SIDE             ; the way round it kept in mind for a while
+    or AV_MEM
+    ld (iy+E_AVOID),a
+    jr ENT3
+ENTM
+    dec (iy+E_AVOID)
+    jr ENT3
+ENTB                        ; something is in the way
+    res AV_BUMPB,(iy+E_AVOID)
+    ld a,(iy+E_AVOID)
+    and AV_COUNT
+    call z,ENSIDE           ; nothing in mind: pick a way round
+    ld a,(iy+E_AVOID)
+    and AV_COUNT
+    cp AV_MEM+1
+    jr nc,ENTB1
+    ld a,(iy+E_AVOID)
+    and AV_SIDE
+    or AV_MEM+AV_RUN
+    ld (iy+E_AVOID),a
+ENTB1
+    dec (iy+E_AVOID)        ; it does not turn for ever: see below
+    ld b,2
+    bit AV_SIDEB,(iy+E_AVOID)
+    jr z,ENTB2
+    ld b,-2
+ENTB2
+    ld a,(ix+6)
+    add a,b
     and 63
     ld (ix+6),a
+    xor a
+    ld (emove),a            ; on the spot
     jp ENGO
+ENTCLR
+    res AV_BUMPB,(iy+E_AVOID)
 ENT3
     ld a,(iy+E_TYPE)
     cp ETSCOUT
@@ -270,7 +511,6 @@ ENT3
     jp z,ENDREAD
     ; --- a Tank or a Heavy: turn to face, close to its range, fire ---
     call ENAIM
-    call ENSTAND
     ld a,(ealign)
     or a
     jp nz,ENGO
@@ -303,7 +543,11 @@ ENSC2
     call ENAIM
     ld a,(ealign)
     or a
-    jp nz,ENGO
+    jr z,ENSC3
+    xor a                   ; it is too quick to turn onto you while it runs:
+    ld (emove),a            ; its circle is wider than the one it is flying.
+    jp ENGO                 ; So it stops to bring its gun round -- and that
+ENSC3                       ; is when to hit it
     ld a,(ix+6)
     ld c,S_ENEMY
     call ENFIRE
@@ -313,6 +557,33 @@ ENSC2
 ; --- a Drone: no gun.  It is the shell. ------------------------------------
 ENDRONE
     call ENAIM
+    ld a,(iy+E_COOL)        ; newly come in, it hangs where it is and turns
+    or a                    ; to face you: time to find it and put a shell
+    jr z,ENDR0              ; into it before it starts its run
+    xor a
+    ld (emove),a
+    jp ENGO
+ENDR0
+    ; A Drone turns too wide to come round onto something close: left to
+    ; itself it would fly rings round you for ever.  When it has been
+    ; turning the same way for a while and still is not pointing at you,
+    ; it stops, turns where it is, and starts another run.
+    ld a,(ealign)
+    or a
+    jr nz,ENDR00
+    ld (iy+E_TIM),a
+    jr ENDR01
+ENDR00
+    ld a,(iy+E_TIM)
+    cp DRONETURN
+    jr nc,ENDR02
+    inc (iy+E_TIM)
+    jr ENDR01
+ENDR02
+    xor a
+    ld (emove),a
+    jp ENGO
+ENDR01
     ld hl,(adx)
     call ABSHL
     ld de,320
@@ -345,7 +616,6 @@ ENDREAD
     ld (iy+E_TIM),0
     call ENAIM              ; the hull comes round one step in three
 ENDD1
-    call ENSTAND
     ld a,(TURRETDAT+6)
     call BEARING
     ld (ealign),a
@@ -425,14 +695,98 @@ ENAIM                       ; turn one step towards (adx, adz)
     ld (ix+6),a
     ret
 
-ENSTAND                     ; close enough?  Then it stands and trades
-    call ENTYPE
-    ld de,9
+; What a machine has in mind about going round something, in one byte: the
+; side it turns to, whether it has just been stopped by something, and a
+; count.  The count is nought when it has nothing in mind; up to AV_MEM while
+; it only remembers which side it took; and above that while it is going
+; round, when it runs down a think at a time so that a machine with nowhere
+; to turn to gives up turning and pushes on.
+AV_SIDEB    equ 7
+AV_BUMPB    equ 6
+AV_SIDE     equ #80
+AV_COUNT    equ #3F
+AV_MEM      equ 28
+AV_RUN      equ 30
+
+; ENFEEL -- is the ground open ahead of this machine, on the heading in A?
+; Z if it is.  Two looks, half a cell out and a cell and a half: cover is a
+; cell thick at the least, so nothing nearer than that slips between them.
+; The fence counts as something in the way.
+ENFEEL
+    ld b,1
+    call VEC                ; half a cell that way
+    ld l,(ix+2)
+    ld h,(ix+3)
+    ld de,(vdx)
     add hl,de
+    push hl
+    add hl,de
+    add hl,de
+    ld (efx),hl
+    ld l,(ix+4)
+    ld h,(ix+5)
+    ld de,(vdz)
+    add hl,de
+    push hl
+    add hl,de
+    add hl,de
+    ex de,hl
+    ld hl,(efx)
+    call FREEAT             ; the far look
+    pop de
+    pop hl
+    ret nz
+    jp FREEAT               ; and the near one
+
+; ENSIDE -- which way round?  Whichever side is open, an eighth of a turn
+; off the nose; and if both are, or neither, by which machine this is, so
+; that two of them meeting the same wall go round it opposite ways.
+ENSIDE
+    res AV_SIDEB,(iy+E_AVOID)
+    ld a,(ix+6)
+    add a,8
+    and 63
+    call ENFEEL
+    ld a,0
+    jr nz,ENSD1
+    inc a
+ENSD1
+    push af
+    ld a,(ix+6)
+    sub 8
+    and 63
+    call ENFEEL
+    pop bc                  ; B = 1 if the upward side is open
+    ld a,0
+    jr nz,ENSD2
+    inc a
+ENSD2
+    cp b                    ; A = 1 if the downward side is
+    jr z,ENSD3
+    or a
+    ret z                   ; only the upward one: turn up
+    set AV_SIDEB,(iy+E_AVOID)
+    ret
+ENSD3
+    ld a,(eidx)
+    rra
+    ret nc
+    set AV_SIDEB,(iy+E_AVOID)
+    ret
+
+ENSTAND                     ; close enough?  Then it stands and trades --
+    call ENTYPE             ; unless its last shell burst on cover: then it
+    ld de,9                 ; has no shot from where it is, and it moves on
+    add hl,de               ; for a while to find one
     ld a,(edist)
     cp (hl)
     ret nc
-    xor a
+    ld a,(iy+E_MODE)
+    or a
+    jr z,ENST1
+    dec (iy+E_MODE)
+    ret
+ENST1
     ld (emove),a
     ret
 
@@ -453,12 +807,15 @@ ENFIRE                      ; A = the heading to fire along, C = what
     ld (fyaw),a
     ld a,c
     ld (fkind),a
+    ld a,(eidx)
+    inc a
+    ld (fown),a             ; the shell knows whose it is
     ld a,(iy+E_COOL)
     or a
     ret nz
     ld a,(edist)
-    cp 12
-    ret nc                  ; out of range
+    cp GUNRANGE
+    ret nc                  ; out of range: yours carries a good deal further
     ld l,(ix+2)
     ld h,(ix+3)
     ld (fx),hl
@@ -547,7 +904,7 @@ ENSP5
     ld (ix+6),a
     call ENPICK
     ld (iy+E_ALIVE),1
-    ld (iy+E_COOL),20
+    ld (iy+E_COOL),FIRSTSHOT
     xor a
     ld (iy+E_MODE),a
     ld (iy+E_TIM),a
@@ -687,3 +1044,4 @@ emove   defb 0
 ealign  defb 0
 ehunt   defb 0
 ehuntslot defb 0
+efx     defw 0

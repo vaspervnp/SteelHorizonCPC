@@ -287,7 +287,7 @@ SGCELL                      ; -> D, E = a cell within thirteen of the middle
 
 sgth    defw 0
 bhull   defb 0
-BEACONHULL equ 5
+BEACONHULL equ 8
 
 ; ---------------------------------------------------------------------------
 ; WORLD -- the sector's own business, one tick in four.

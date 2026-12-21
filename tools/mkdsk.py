@@ -4,13 +4,21 @@
 
 The disc is a plain 40-track, single-sided DATA format image -- nine sectors
 of 512 bytes numbered from &C1, the directory in the first four of them and
-the files after it in blocks of 1K, no system tracks.  Two files go on it:
+the files after it in blocks of 1K, no system tracks.  Three files go on it:
 
     TANK.BIN    the game, behind the 128-byte header AMSDOS wants: where it
                 loads, how long it is and where to enter it, and a checksum
                 over the header, without which AMSDOS takes it for text.
     DISC.BAS    a one-line loader, so that RUN"DISC is all anyone has to type.
                 It is saved as text, which needs no header at all.
+    SCORES.DAT  the roll of honour: one sector that the game reads when it
+                starts and writes when a score gets onto it.  The game does
+                that without AMSDOS, so it has to be told where the sector
+                is: its track and number are written into the copy of the
+                game that goes on this disc.  Copy the files to another disc
+                and the game will not find its mark where it looks, and will
+                simply not keep scores there -- it never writes to a sector
+                that does not already hold the roll.
 
 RUN"TANK works too: a binary with an entry address runs itself.
 """
@@ -35,6 +43,21 @@ def header(name, ext, load, entry, length, kind=2):
     s = sum(h[0:67])
     h[67], h[68] = s & 0xFF, s >> 8
     return bytes(h)
+
+
+def where(block):
+    """The track and the sector number a block starts at."""
+    sec = block * BLOCK // SECSZ
+    return sec // SECTORS, 0xC1 + sec % SECTORS
+
+
+def layout(files):
+    """The first block of each file, by name, as image() will lay them out."""
+    at, block = {}, DIRBLOCKS
+    for name, ext, body in files:
+        at[name] = block
+        block += max(1, (len(body) + BLOCK - 1) // BLOCK)
+    return at
 
 
 def image(files):
@@ -90,12 +113,23 @@ def main():
     body = open(os.path.join(build, "tank.bin"), "rb").read()
     if at + len(body) > 0x8000:
         sys.exit("the game runs into the second screen: %04X" % (at + len(body)))
-    game = header("TANK", "BIN", at, at, len(body)) + body
+    body = bytearray(body)
     loader = ('10 MEMORY &%X:LOAD"TANK.BIN",&%X:CALL &%X\r\n' % (at - 1, at, at)).encode()
     loader += b"\x1A"
+    # the roll as the game has it to begin with, behind its mark, and summed
+    n = sym["HSSIG"] - sym["HISC"]
+    roll = body[sym["HSSIG"] - at:sym["HSSIG"] - at + 4] + body[sym["HISC"] - at:sym["HISC"] - at + n]
+    scores = (bytes(roll) + bytes([sum(roll) & 0xFF])).ljust(BLOCK, b"\0")
+    files = [("DISC", "BAS", loader), ("TANK", "BIN", bytes(128 + len(body))),
+             ("SCORES", "DAT", scores)]
+    track, sector = where(layout(files)["SCORES"])
+    body[sym["HISCLOC"] - at] = sector          # and the game is told where it is
+    body[sym["HISCLOC"] - at + 1] = track
+    files[1] = ("TANK", "BIN", header("TANK", "BIN", at, at, len(body)) + bytes(body))
     out = os.path.join(build, "steel.dsk")
-    open(out, "wb").write(image([("DISC", "BAS", loader), ("TANK", "BIN", game)]))
-    print("%s: TANK.BIN %d bytes at &%04X, and DISC.BAS to run it" % (out, len(body), at))
+    open(out, "wb").write(image(files))
+    print("%s: TANK.BIN %d bytes at &%04X, DISC.BAS to run it, and the roll on track %d sector &%02X"
+          % (out, len(body), at, track, sector))
 
 
 if __name__ == "__main__":

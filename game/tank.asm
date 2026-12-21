@@ -34,11 +34,16 @@ TURNT   equ 3               ; ticks to a step of heading: a turn in 3.8 seconds
     org #2000
 LOADADR
     jp START
+; Where on the disc the roll of honour is kept: the sector's number, then its
+; track.  Noughts, as assembled, mean there is no disc to keep it on; the
+; tool that writes the disc fills them in, in the copy it puts there.
+HISCLOC defb 0,0
 
     include "vec3d.asm"
     include "line.asm"
     include "render.asm"
     include "cpc.asm"
+    include "fdc.asm"
     include "text.asm"
     include "cockpit.asm"
     include "flow.asm"
@@ -46,6 +51,7 @@ LOADADR
     include "enemy.asm"
     include "shots.asm"
     include "hud.asm"
+    include "music.asm"
     include "sound.asm"
 
 PALETTE
@@ -135,9 +141,7 @@ NEG16
 ;
 ; The sign of the cross product of the forward vector with the target says
 ; which side the target is on.  Both are squeezed into bytes first, because
-; only the sign matters and a byte multiply is a table lookup.  Dead astern
-; has no side, so the dot product is looked at too: a target behind turns
-; the same way as one a hair to the right.
+; only the sign matters and a byte multiply is a table lookup.
 ; ---------------------------------------------------------------------------
 BEARING
     ld b,1
@@ -188,34 +192,67 @@ BRSHO
     pop de
     ex de,hl
     or a
-    sbc hl,de               ; the cross product of forward with the target
-    ld a,h
-    or l
-    jr z,BRDOT
-    bit 7,h
-    ld a,1
-    ret z
-    ld a,#FF
-    ret
-BRDOT                       ; dead ahead, or dead astern?
-    ld a,(afx)
-    ld b,a
+    sbc hl,de               ; the cross product of forward with the target:
+    ld (brc),hl             ; the sine of how far the heading is PAST it
+    ; A heading is one of 64, so the target is hardly ever exactly on one:
+    ; turned by the sign alone, a machine would rock a step either side of
+    ; it for ever and never once be facing it.  So there is a dead band,
+    ; three degrees or so, which is more than half a step: about five times
+    ; the target's longer side, the forward vector being 64 long.
     ld a,(abx)
-    ld c,a
-    call SMUL8
-    push hl
-    ld a,(afz)
+    or a
+    jp p,BRM1
+    neg
+BRM1
     ld b,a
     ld a,(abz)
+    or a
+    jp p,BRM2
+    neg
+BRM2
+    cp b
+    jr nc,BRM3
+    ld a,(afx)              ; it lies more to one side: do the x's agree?
+    ld hl,abx
+    xor (hl)
     ld c,a
-    call SMUL8
-    pop de
+    ld a,b
+    jr BRM4
+BRM3
+    ld b,a
+    ld a,(afz)              ; more ahead or behind: do the z's?
+    ld hl,abz
+    xor (hl)
+    ld c,a
+    ld a,b
+BRM4                        ; A = the longer side, C bit 7 set if it is behind
+    ld l,a
+    ld h,0
+    ld d,h
+    ld e,l
+    add hl,hl
+    add hl,hl
     add hl,de
-    bit 7,h
-    ld a,0
-    ret z
-    inc a
+    ex de,hl
+    ld hl,(brc)
+    call ABSHL
+    or a
+    sbc hl,de
+    jr c,BRM5
+    ld a,(brc+1)
+    rla
+    ld a,#FF
+    ret nc                  ; past it: turn back down
+    ld a,1
     ret
+BRM5
+    bit 7,c
+    ld a,0
+    ret z                   ; dead ahead, near enough: hold
+    inc a                   ; dead astern has no side: come about
+    ret
+
+brc     defw 0
 
 ; ---------------------------------------------------------------------------
 ; RAND -- a sixteen bit shift register, good enough to scatter tanks with.
@@ -283,7 +320,8 @@ UNPLOT
 
 ; ---------------------------------------------------------------------------
 ; INPUT -- the keys and the stick, folded into one byte, a bit a control.
-; The stick is one more row of the same matrix, already in this order.
+; The stick is one more row of the same matrix, already in this order; the
+; keys are whichever six have been chosen, in KMAP.
 ; ---------------------------------------------------------------------------
 I_UP    equ 0
 I_DOWN  equ 1
@@ -297,37 +335,33 @@ INPUT
     call KEYSCAN
     ld a,(KEYS+9)
     cpl
-    and %00011111
+    and %00111111
     ld c,a
-    ld a,(KEYS+0)
-    bit 0,a
-    jr nz,IN1
-    set I_UP,c
-IN1
-    bit 2,a
-    jr nz,IN2
-    set I_DOWN,c
-IN2
-    bit 1,a
-    jr nz,IN3
-    set I_RIGHT,c
-IN3
-    ld a,(KEYS+1)
-    bit 0,a
-    jr nz,IN4
-    set I_LEFT,c
-IN4
-    ld a,(KEYS+5)
-    bit 7,a
-    jr nz,IN5
+    bit 5,c                 ; either of the stick's two buttons is the trigger
+    jr z,IN0
+    res 5,c
     set I_FIRE,c
-IN5
-    ld a,(KEYS+3)
-    bit 3,a
-    jr nz,IN6
-    set I_PAUSE,c
-IN6
-    ld a,(KEYS+8)
+IN0
+    ld hl,KMAP
+    ld b,1                  ; the bit this control sets
+IN1
+    ld a,(hl)
+    inc hl
+    add a,KEYS&255
+    ld e,a
+    ld d,KEYS>>8
+    ld a,(de)
+    and (hl)
+    inc hl
+    jr nz,IN2               ; a key that is up reads as a one
+    ld a,c
+    or b
+    ld c,a
+IN2
+    sla b
+    bit 6,b
+    jr z,IN1                ; six of them
+    ld a,(KEYS+8)           ; ESC is not one that can be chosen
     bit 2,a
     jr nz,IN7
     set I_QUIT,c
@@ -382,9 +416,9 @@ PL2
     ld (pmove),a
     ld a,(inp)
     and %00000011
-    jr z,PL4
+    jp z,PL4
     cp %00000011
-    jr z,PL4
+    jp z,PL4
     ld (pmove),a
     ld a,(camyaw)
     ld hl,ppage
@@ -412,17 +446,46 @@ PL3
     add hl,de
     ld de,(camz)
     call FREEAT
-    jr nz,PL31
-    ld (camx),hl
+    jr z,PL31
+    ld hl,(camx)
 PL31
+    ld (pnx),hl
     ld hl,(camz)
     ld de,(vdz)
+    add hl,de
+    ex de,hl
+    ld hl,(pnx)
+    call FREEAT
+    jr z,PL32
+    ld de,(camz)
+PL32
+    ld (pnz),de
+    ; and a machine is as solid as a wall: the whole step if it may be
+    ; taken, or else whichever half of it may
+    call MEETS
+    jr z,PL33
+    ld hl,(pnx)
+    ld de,(camz)
+    ld (pnz),de
+    call MEETS
+    jr z,PL33
+    ld hl,(camx)
+    ld (pnx),hl
+    ld de,(vdz)
+    ld hl,(camz)
     add hl,de
     ex de,hl
     ld hl,(camx)
     call FREEAT
     jr nz,PL4
-    ld (camz),de
+    ld (pnz),de
+    call MEETS
+    jr nz,PL4
+PL33
+    ld hl,(pnx)
+    ld (camx),hl
+    ld hl,(pnz)
+    ld (camz),hl
 PL4
     ld a,(inp)
     bit I_FIRE,a
@@ -445,8 +508,9 @@ FIRE
     ld (fyaw),a
     ld a,(pshell)
     ld (flife),a
-    xor a                   ; S_MINE
+    xor a                   ; S_MINE, and nobody's but yours
     ld (fkind),a
+    ld (fown),a
     jp SPAWNSHOT
 
 SAR3
@@ -462,21 +526,21 @@ SAR2
 ; FREEAT -- may something stand at (HL, DE)?  Z if it may: inside the fence
 ; and on open ground.  HL and DE come back as they went in.
 FREEAT
+    ld a,h
+    add a,ARENA/256
+    cp 2*ARENA/256
+    jr nc,FRA1              ; outside the fence
+    ld a,d
+    add a,ARENA/256
+    cp 2*ARENA/256
+    jr nc,FRA1
     push hl
     push de
-    call INARENA
-    jr c,FRA1
-    ex de,hl
-    call INARENA
-    ex de,hl
-    jr c,FRA1
     call OCCAT
     pop de
     pop hl
     ret
 FRA1
-    pop de
-    pop hl
     or 1                    ; NZ: no
     ret
 
@@ -557,7 +621,10 @@ score   defw 0
 fx      defw 0
 fz      defw 0
 fyaw    defb 0
+pnx     defw 0              ; where the step being tried would put you
+pnz     defw 0
 fkind   defb 0
+fown    defb 0              ; which machine is firing, from one; nought is you
 flife   defb 0
 
 ; ---------------------------------------------------------------------------
@@ -567,7 +634,9 @@ START
     call SCRINIT
     call SNDINIT
     call INTON
+    call HISLOAD            ; the roll, if this came off a disc that has one
 GAME
+    call MUSON
     call MENU
     ; a fresh campaign
     xor a
@@ -582,7 +651,11 @@ GM0
     djnz GM0
 GMLOOP
     call BRIEF
+    call MUSOFF             ; in the sector the AY is the engine and the gun
     call SECTOR
+    push af
+    call MUSON
+    pop af
     or a
     jr z,GMDEAD
     cp 2
@@ -595,7 +668,8 @@ GMLOOP
     jr c,GMBASE
     ld hl,T_WON
     call ENDSCR
-    jr GAME
+    call HISCORE
+    jp GAME
 GMBASE
     call BASE
     jr GMLOOP
@@ -607,7 +681,8 @@ GMDEAD
     ld hl,T_FELL
 GMD1
     call ENDSCR
-    jr GAME
+    call HISCORE
+    jp GAME
 
 ; ---------------------------------------------------------------------------
 ; One sector.  Returns A = 1 if the orders were carried out, 0 if you were

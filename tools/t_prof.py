@@ -18,7 +18,12 @@ ROUTINES = ("MUL8", "MULS", "NEG24", "MULW", "ACCADD", "ACCRS8", "UN255",
             "PROJM", "MKROWS", "NEXTLINE", "PREVLINE", "LINE", "ABSHL",
             "MULDIV", "CLOC", "CLSWAP", "CLIPLINE", "CLDRAW", "CLIP0",
             "DRAWOBJ", "TRKX", "TRKB", "VGET", "SCENE", "SETPAL", "CLS",
-            "CLSRECT", "CLSBANDS", "FLUSHBB", "KEYSCAN", "WAITVS", "FLIP", "EMIT", "DLPLAY", "CAMROT", "DEBRIS", "CORNER", "NEARCUT", "FENCES", "SKYLINE", "TICK", "ENMOVE", "ENTHINK", "WORLD", "INPUT", "WAITFLIP",
+            "CLSRECT", "CLSBANDS", "FLUSHBB", "KEYSCAN", "WAITVS", "FLIP", "EMIT", "DLPLAY",
+            "CAMROT", "DEBRIS", "CORNER", "NEARCUT", "FENCES", "SKYLINE", "TICK",
+            "ENMOVE", "ENTHINK", "WORLD", "INPUT", "WAITFLIP", "DOBJREM", "RDNOTE",
+            "ROTTAB", "RTGET", "MULWW", "DRAWPRIM", "DOBJVL", "DOBJF", "DOBJE",
+            "DOBJEC", "DOBJEK", "DOBJG", "DOBJQ", "DOBJD", "DOBJY", "CLIPLINET",
+            "CLIPLC", "LVERT", "LINEQ", "LINER", "SETPEN",
             "CHIDX", "PUTCH", "PUTSTR", "VPUTSTR", "DRAWLINES", "VEC",
             "SMUL8", "BEARING", "RAND", "PLOT", "PLAYER", "FIRE", "SHOTS",
             "HITTEST", "ENEMIES", "HUD", "PANEL", "RADAR", "AYSET", "SOUND",
@@ -63,6 +68,8 @@ if __name__ == "__main__":
     shots.hold_enemies(cpc, S)
     if "field" in sys.argv:
         shots.place(cpc, S, 0, 0, 48)
+    if "close" in sys.argv:
+        shots.place(cpc, S, -1950, -1700, 5)
     if "busy" in sys.argv:
         t_frame.park(cpc)
     t_frame.settle(cpc)

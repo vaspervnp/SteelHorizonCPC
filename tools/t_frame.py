@@ -4,6 +4,7 @@ Three scenes, all fixed so that two builds can be compared figure for figure:
 
     quiet   the start of sector one: open ground, the mountains, nothing else
     field   the middle of the sector, looking across its cover
+    close   hard up against a piece of cover, which the near plane cuts
     busy    three machines parked in front of the gun, one of them close
 
 The figure for TICK is all the game played in that frame: as many fiftieths
@@ -68,12 +69,14 @@ def settle(cpc, n=3):
 if __name__ == "__main__":
     import shots
     out = sys.argv[1] if len(sys.argv) > 1 else None
-    for name in ("quiet", "field", "busy"):
+    for name in ("quiet", "field", "close", "busy"):
         cpc = boot()
         to_sector(cpc, S)
         shots.hold_enemies(cpc, S)
         if name == "field":
             shots.place(cpc, S, 0, 0, 48)
+        if name == "close":
+            shots.place(cpc, S, -1950, -1700, 5)
         if name == "busy":
             park(cpc)
         settle(cpc)

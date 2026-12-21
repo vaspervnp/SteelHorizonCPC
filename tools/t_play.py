@@ -5,6 +5,7 @@ a shell on its way -- lets the game run on its own clock, and checks what
 the rules say should have happened.  `python3 tools/t_play.py shots` also
 saves a picture of each moment into build/.
 """
+import math
 import os
 import sys
 
@@ -140,6 +141,7 @@ c = sector(0)
 clear_ground(c)
 shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=32)
 c.write_ram(S["ESTATE"] + 3, bytes([5]))
+c.write_ram(S["ESTATE"] + 15, bytes([0x11]))     # held where it is, or it goes round
 rock(c, 0, -2560 + 3 * 256)
 l0 = b(c, "PLIVES")
 c.run_frames(120)
@@ -147,9 +149,81 @@ check("and cover stops theirs as well", b(c, "PLIVES") == l0)
 
 c = sector(0)
 clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, -1000, -2560 + 1500, yaw=45)     # you bear 26 from it
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.run_frames(100)
+yaw = c.read_ram(S["ENEMYDAT"] + 6, 1)[0]
+x, z = epos(c, 0)
+want = round(math.atan2(-x, -2560 - z) * 32 / math.pi) % 64
+check("a machine that is not facing you turns until it is", abs(yaw - want) <= 2,
+      "  heading %d, you bear %d" % (yaw, want))
+
+
+def wall(cpc):
+    """Five cells of cover across the way, four cells in front of you."""
+    for k in range(-2, 3):
+        rock(cpc, k * 256, -2560 + 4 * 256)
+
+
+def sees(cpc, slot):
+    """Is there open ground all the way from that machine to you?"""
+    occ = cpc.read_ram(S["OCC"], 4096)
+    x, z = epos(cpc, slot)
+    for i in range(1, 40):
+        px, pz = x + (0 - x) * i / 40, z + (-2560 - z) * i / 40
+        if occ[((int(pz) + 4096) >> 7) * 64 + ((int(px) + 4096) >> 7)]:
+            return False
+    return True
+
+
+ends = []
+for slot in (0, 1):
+    c = sector(0)
+    clear_ground(c)
+    wall(c)
+    shots.live_enemy(c, S, slot, TANK, 0, -2560 + 9 * 256, yaw=32)
+    c.write_ram(S["ESTATE"] + slot * ESZ + 3, bytes([250]))
+    c.run_frames(500)
+    ends.append(epos(c, slot))
+    if slot == 0:
+        pic(c, "round")
+x, z = ends[0]
+check("a Tank goes round a wall to get at you", z + 2560 < 3 * 256 + 128 and abs(x) < 1024,
+      "  it ends at %d,%d" % (x, z + 2560))
+check("and the next one goes round the other way", ends[0][0] * ends[1][0] < 0,
+      "  x %d and %d" % (ends[0][0], ends[1][0]))
+c = sector(0)
+clear_ground(c)
+wall(c)
+shots.live_enemy(c, S, 0, HEAVY, 0, -2560 + 9 * 256, yaw=32)
+c.write_ram(S["PLIVES"], bytes([99]))            # it is going to find you
+c.run_frames(500)
+hid = b(c, "PLIVES")
+c.run_frames(300)
+check("a Heavy whose shell bursts on cover moves to where it has a shot",
+      sees(c, 0) and b(c, "PLIVES") < hid,
+      "  it ends at %d,%d, hull %d -> %d" % (epos(c, 0)[0], epos(c, 0)[1] + 2560, hid, b(c, "PLIVES")))
+c = sector(0)
+clear_ground(c)
+shots.place(c, S, 0, 3000, 0)                    # you, hard by the north fence
+shots.live_enemy(c, S, 0, DRONE, 600, 3000 - 9 * 256, yaw=0)
+c.write_ram(S["PLIVES"], bytes([9]))
+for _ in range(60):
+    c.run_frames(10)
+    if est(c, 0, 0) != 1:
+        break
+check("a Drone that misses comes round again, fence or no", est(c, 0, 0) != 1 or b(c, "PLIVES") < 9,
+      "  alive %d hull %d" % (est(c, 0, 0), b(c, "PLIVES")))
+
+c = sector(0)
+clear_ground(c)
 shots.live_enemy(c, S, 0, DRONE, 0, -2560 + 8 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([10]))        # it hangs there a moment first
+z0 = epos(c, 0)[1]
+c.run_frames(30)
+check("a Drone that has just come in waits before its run", epos(c, 0)[1] == z0)
 l0 = b(c, "PLIVES")
-c.run_frames(40)
+c.run_frames(50)
 pic(c, "drone")
 c.run_frames(60)
 check("a Drone rams: a hull point, and the Drone", b(c, "PLIVES") == l0 - 1 and est(c, 0, 0) != 1,
@@ -168,6 +242,25 @@ for _ in range(60):
     seen.add((x > 0, z + 2560 > 0))
 pic(c, "scout")
 check("a Scout goes round you", len(seen) == 4, "  quadrants %d" % len(seen))
+
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.key_down(K_UP)
+c.run_frames(200)
+c.key_up(K_UP)
+pic(c, "solid")
+gap = epos(c, 0)[1] - s16(word(c, S["CAMZ"]))
+check("a machine is as solid as a wall: you stop two cells off", 500 <= gap <= 560, "  %d units" % gap)
+c = sector(0)
+clear_ground(c)
+shots.live_enemy(c, S, 0, TANK, 0, -2560 + 6 * 256, yaw=32)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.write_ram(S["ESTATE"] + 5, bytes([250]))       # looking for a shot: it keeps coming
+c.run_frames(250)
+gap = epos(c, 0)[1] - s16(word(c, S["CAMZ"]))
+check("and so are you to it", 500 <= gap <= 560, "  %d units" % gap)
 
 print("\nthe Dreadnought")
 c = sector(8)
@@ -243,13 +336,13 @@ check("once", b(c, "SUPPLYDAT") == 0xFF)
 print("\nthe beacon")
 c = sector(3)
 clear_ground(c)
-check("the fourth sector has a beacon to keep", b(c, "BEACONDAT") != 0xFF and b(c, "BHULL") == 5)
+check("the fourth sector has a beacon to keep", b(c, "BEACONDAT") != 0xFF and b(c, "BHULL") == 8)
 c.run_frames(8)
 pic(c, "beacon")
 shots.live_enemy(c, S, 0, TANK, 0, 6 * 256, yaw=32)
 c.write_ram(S["ESTATE"] + 3, bytes([3]))
 c.run_frames(120)
-check("a machine fires on it, not on you", b(c, "BHULL") < 5 and b(c, "PLIVES") == 2,
+check("a machine fires on it, not on you", b(c, "BHULL") < 8 and b(c, "PLIVES") == 2,
       "  beacon %d" % b(c, "BHULL"))
 c.write_ram(S["BHULL"], bytes([1]))
 c.write_ram(S["ESTATE"] + 3, bytes([3]))
@@ -312,6 +405,52 @@ c.run_frames(6)
 c.joystick(0)
 check("and fires", c.read_ram(S["SSTATE"], 1)[0] != 0)
 
+print("\nthe keys")
+c = boot()
+c.run_frames(100)
+tap(c, ord("k"), 10, 30)                         # K on the title: choose them
+for k in "wsadmn":                               # forward back left right fire pause
+    tap(c, ord(k), 10, 25)
+c.run_frames(80)
+pic(c, "keys")
+check("six keys can be chosen", list(c.read_ram(S["KMAP"], 12)) == [7, 8, 7, 16, 8, 32, 7, 32, 4, 64, 5, 64],
+      "  %s" % list(c.read_ram(S["KMAP"], 12)))
+tap(c, ord("m"), 18, 45)                         # and the new trigger starts the game
+tap(c, ord("m"), 6, 0)
+run_to(c, S["GLOOP"])
+shots.hold_enemies(c, S)
+clear_ground(c)
+z0 = s16(word(c, S["CAMZ"]))
+c.key_down(ord("w"))
+c.run_frames(25)
+c.key_up(ord("w"))
+c.run_frames(5)
+z1 = s16(word(c, S["CAMZ"]))
+check("and the one chosen for forward drives", z1 - z0 >= 700, "  %d units" % (z1 - z0))
+c.key_down(K_UP)
+c.run_frames(25)
+c.key_up(K_UP)
+c.run_frames(5)
+check("and the old one no longer does", s16(word(c, S["CAMZ"])) == z1)
+c.set_joystick_type(1)
+c.joystick(1)
+c.run_frames(25)
+c.joystick(0)
+c.run_frames(5)
+check("but the stick works whatever was chosen", s16(word(c, S["CAMZ"])) - z1 >= 700)
+c.key_down(ord("d"))
+c.run_frames(30)
+c.key_up(ord("d"))
+check("the one for right turns", 8 <= b(c, "CAMYAW") <= 11, "  heading %d" % b(c, "CAMYAW"))
+c.key_down(ord("m"))
+c.run_frames(6)
+c.key_up(ord("m"))
+check("the one for fire fires", c.read_ram(S["SSTATE"], 1)[0] != 0)
+c.joystick(32)                                   # the stick's other button
+c.run_frames(60)
+c.joystick(0)
+check("either of its buttons is the trigger", b(c, "PCOOL") != 0)
+
 print("\nthe sound")
 c = sector(0)
 clear_ground(c)
@@ -323,7 +462,7 @@ drive = c.psg_reg(0) | (c.psg_reg(1) << 8)
 c.key_up(K_UP)
 check("the engine idles low and rises as you drive", idle > drive + 100 and c.psg_reg(8) == 9,
       "  period %d -> %d" % (idle, drive))
-shots.live_enemy(c, S, 0, HEAVY, 0, s16(word(c, S["CAMZ"])) + 9 * 256, yaw=32)
+shots.live_enemy(c, S, 0, HEAVY, 0, s16(word(c, S["CAMZ"])) + 6 * 256, yaw=32)
 c.write_ram(S["ESTATE"] + 3, bytes([2]))
 warned = False
 for _ in range(40):
@@ -331,6 +470,29 @@ for _ in range(40):
     if b(c, "ESHOTS") and c.psg_reg(7) & 2 == 0 and c.psg_reg(9) == 8:
         warned = True
 check("a shell of theirs in the air is a note on the AY", warned)
+
+print("\nthe tune")
+c = boot()
+heard, loud = set(), set()
+for _ in range(60):
+    c.run_frames(1)
+    r = [c.psg_reg(i) for i in range(11)]
+    heard.add((r[0] | r[1] << 8, r[2] | r[3] << 8, r[4] | r[5] << 8))
+    loud.add((r[8] > 0, r[9] > 0, r[10] > 0))
+check("the title opens on A minor: bass A, the tune on E, the chord going up",
+      (1136, 189, 284) in heard and (1136, 189, 238) in heard, "  %s" % sorted(heard)[:3])
+check("in three voices", (True, True, True) in loud and c.psg_reg(7) == 0x38)
+tap(c, K_SPACE, 4, 45)
+c.run_frames(30)
+check("which goes on through the briefing", b(c, "MUSGO") == 1)
+tap(c, K_SPACE, 4, 0)
+run_to(c, S["GLOOP"])
+c.run_frames(30)
+check("and stops for the sector, where the AY is the engine",
+      b(c, "MUSGO") == 0 and c.psg_reg(9) == 0 and c.psg_reg(10) == 0 and c.psg_reg(8) > 0)
+c.write_ram(S["OBJK"], bytes([9]))
+c.run_frames(40)
+check("and comes back when the sector is over", b(c, "MUSGO") == 1)
 
 print()
 if FAIL:

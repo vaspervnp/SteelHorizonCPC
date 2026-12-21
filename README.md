@@ -10,32 +10,39 @@ the next sector alive.
 ![Steel Horizon](docs/steel-horizon.png)
 
 ```
-make            # the tables, the fonts, build/tank.bin
+make            # the tables, the fonts, the tune, build/tank.bin
 make disc       # build/steel.dsk: put it in a CPC and type RUN"DISC
+make tape       # build/steel.cdt: for a 464, RUN"" and press PLAY
 make play       # a few seconds of sector one in a headless CPC, as a sheet
 make bench      # where a frame's microseconds actually go
 make test       # the arithmetic, the picture, the rules, the disc
 make soak       # a monkey at the controls: every sector, then ten minutes
+make cap32      # the disc and the tape in a second emulator, Caprice32
 ```
 
-`build/steel.dsk` is a plain DATA-format disc with the game and a one-line
-loader on it.  The binary itself, `build/tank.bin`, loads at `&2000` and is
-entered there.  It takes over the machine: mode 0, both ROMs paged out, so
-all 64K is RAM and the timing is ours.
+`build/steel.dsk` is a plain DATA-format disc with the game, a one-line
+loader and the roll of honour on it.  `build/steel.cdt` is the same game as
+a tape, for a machine with no disc drive.  The binary itself,
+`build/tank.bin`, loads at `&2000` and is entered there.  It takes over the
+machine: mode 0, both ROMs paged out, so all 64K is RAM and the timing is
+ours.  It runs on a 464 as it stands.
 
 ```
     left / right      turn                    the stick does all of this
-    up / down         drive, reverse          as well, and its button fires
-    space             fire
+    up / down         drive, reverse          as well, and either of its
+    space             fire                    buttons fires
     P                 pause
     ESC               give the sector up
+    K                 on the title: choose your own six keys
 ```
 
-Nine sectors, five kinds of machine that behave differently from each other,
-four kinds of orders, and a base between sectors where the salvage you took
-is the money you spend.  The whole design is in
-[docs/design.md](docs/design.md); what was done to get here, with what each
-piece bought, and what is still worth doing, is in [plan.md](plan.md).
+Nine sectors, five kinds of machine that behave differently from each other
+and find their way round cover to get at you, four kinds of orders, a base
+between sectors where the salvage you took is the money you spend, a tune
+wherever there is no engine to listen to, and a roll of honour that the disc
+remembers.  The whole design is in [docs/design.md](docs/design.md); what
+was done to get here, with what each piece bought, and what is still worth
+doing, is in [plan.md](plan.md).
 
 ## How it is built
 
@@ -84,25 +91,37 @@ product of two bytes.
 ## What a frame costs
 
 Measured on a 4MHz CPC in mode 0, not estimated.  `tools/t_frame.py` times
-three fixed scenes: open ground at the start of a sector; the middle of the
-field, looking across its cover; and three machines parked in front of the
-gun, one of them close.
+four fixed scenes: open ground at the start of a sector; the middle of the
+field, looking across its cover; hard up against a piece of cover, which the
+near plane cuts; and three machines parked in front of the gun, one of them
+close.
 
-| microseconds | open ground | the field | three machines |
-| --- | --- | --- | --- |
-| reading the keys and the stick | 368 | 377 | 368 |
-| the game: every tick the last frame took | 495 | 1061 | 1573 |
-| the mountains | 1239 | 1254 | 1212 |
-| the world, into a list of lines | 4441 | 19004 | 35498 |
-| the fence | 179 | 188 | 179 |
-| clearing what was drawn | 2017 | 7851 | 10466 |
-| drawing the list | 1608 | 10905 | 12576 |
-| sights, panel, scanner | 1675 | 1699 | 2970 |
-| **work in a frame** | **12083** | **42400** | **64903** |
-| **frames a second** | **50** | **23.6** | **15.4** |
+| microseconds | open ground | the field | against cover | three machines |
+| --- | --- | --- | --- | --- |
+| reading the keys and the stick | 515 | 524 | 528 | 524 |
+| the game, with the machines parked | 500 | 1047 | 1158 | 1576 |
+| the mountains | 1234 | 1246 | 2072 | 1208 |
+| the world, into a list of lines | 4531 | 19176 | 23139 | 34348 |
+| the fence | 179 | 179 | 183 | 183 |
+| clearing what was drawn | 1922 | 7510 | 7629 | 10059 |
+| drawing the list | 1608 | 10917 | 9000 | 12573 |
+| sights, panel, scanner | 1675 | 1696 | 1692 | 2962 |
+| **work in a frame** | **12225** | **42356** | **45462** | **63494** |
+| **frames a second** | **50** | **23.6** | **22.0** | **15.7** |
 
 Open ground is twelve milliseconds of work and then a wait: it is held to the
 display's fifty.
+
+**One row of that table flatters the game, and it is the second.**  The
+scenes are fixed so that two builds can be compared, which means the
+machines in them are parked and are not thinking.  A machine that is driving
+costs real time: with three of them hunting you, a fiftieth of a second of
+the game is about **three milliseconds** -- steering is 470 microseconds a
+think, feeling the ground ahead another 250, and nothing may step into
+anything else.  A frame that takes three fiftieths to draw plays three of
+those.  Timed directly, with three Tanks alive round you, thinking and
+firing, a frame is **70 to 80 milliseconds: twelve to fourteen a second**,
+not 15.7.
 
 Where this started, the open-ground frame was 80415 and the three machines
 were 179702: 12.4 and 5.6 frames a second.  (The ground is not quite the
@@ -137,15 +156,28 @@ across the screen: one sixteen-bit compare of two columns that were worked
 out anyway.  An edge is drawn if either face it belongs to is seen.  A box
 loses three edges in twelve, and stops being a thicket.
 
-**Scenery is turned without multiplying.**  Cover stands on whole cells, and
-a small number times a cosine is a table that is made once a heading.  The
-camera's own place is turned once a frame by the same matrix and taken off.
+**Nothing is turned by multiplying sixteen bits.**  A place is a cell and a
+part of a cell.  A small number times a cosine is a table that is made once
+a heading, so the cell's part is four reads; cover, which stands on whole
+cells, is done there.  What moves has the part of a cell left over, two
+bytes that are never negative, and those are turned by four byte multiplies
+-- which is also closer to the truth than the sixteen-bit rotation was,
+because `SC`'s one part in 255 is now applied to at most a cell and not to
+the whole distance.
 
 **Only what was drawn is cleared**, a character row at a time: each row
-remembers the span of columns anything was drawn in.  The horizon never
-moves, so it is never redrawn -- the one line it is on is cleared to the
-horizon's own colour.  The panel is not cleared at all: each buffer
-remembers the figures it is showing and is touched only when they change.
+remembers the span of columns anything was drawn in.  That used to give up
+when the near plane cut something -- the cut ends are not vertices, so the
+whole slit was cleared, fifteen milliseconds of it, whenever you were hard
+up against cover.  Now a cut edge reports where it ended up, and standing
+next to a wall costs what looking at one does.  The horizon never moves, so
+it is never redrawn -- the one line it is on is cleared to the horizon's own
+colour.  The panel is not cleared at all: each buffer remembers the figures
+it is showing and is touched only when they change.
+
+(A second span a row, for two things at opposite sides of the slit, was on
+the list.  It was measured before it was written, on eight scenes: it is
+worth half a millisecond at best, and was not written.)
 
 Two decisions from before all that still do a good deal of the work.  You
 are looking out of the tank through a **slit 96 by 120**, a little over a
@@ -175,24 +207,51 @@ a still scene at forty odd moments, which must all be the same picture --
 the buffers are swapped by an interrupt while the next frame is already
 being worked out, and this is what says nothing is ever shown half drawn.
 
-`tools/t_play.py` plays the rules, three dozen of them, one at a time: a
+`tools/t_play.py` plays the rules, nearly sixty of them, one at a time: a
 shell reaches a tank and is paid for; cover stops a shell, theirs as well; a
-Drone rams and nobody is paid; a Scout goes round you; the Dreadnought's
-front plate rings and its back does not; three seconds are three seconds
-whatever was drawn.  `t_flow.py` walks title, briefing, sector, debrief and
-base; `t_disc.py` puts the disc in a 6128 and types `RUN"DISC`; `t_soak.py`
+machine that is not facing you turns until it is; a Tank goes round a wall
+to get at you, and the next one goes round the other way; a Drone rams and
+nobody is paid; the Dreadnought's front plate rings and its back does not; a
+machine is as solid as a wall, and so are you to it; six keys can be chosen
+and the old ones stop working; three seconds are three seconds whatever was
+drawn.  `t_flow.py` walks title, briefing, sector, debrief and base;
+`t_disc.py` puts the disc in a 6128, types `RUN"DISC`, gets a score onto the
+roll and checks the sector it was written to, byte for byte -- and that a
+sector without the game's mark on it is never written at all.  `t_soak.py`
 leaves a monkey at the controls for a minute in every sector and then ten
 minutes of the whole game, and checks the machine is still the game.
+
+All of that is one emulator, and an emulator is somebody's reading of the
+machine.  So `tools/t_cap32.py` puts the same disc in a second one,
+Caprice32, and walks it through what leans hardest on the hardware being
+what we think it is: AMSDOS loading the game and letting go, the buffers
+swapped from the frame interrupt, the keyboard read under that interrupt,
+and the disc controller talked to directly -- a score is put on the roll,
+the machine is reset, the disc is run again, and the title has to show the
+new name.  Then the tape goes into the same emulator set up as a 464: 64K,
+no disc ROM, BASIC 1.0.  `RUN""`, PLAY, twelve blocks, the title.
 
 That is what caught the real bugs.  From before: an `add a,a` that
 overflowed on screen row 199, an `add hl,de` that ate the carry picking a
 pixel mask, a clamp that compared signed positions with an unsigned
-subtract.  And since: an interrupt handler that did not save the flags, so
-that once in a while a compare and its jump disagreed and the keyboard scan
-ran on over the font; an assembler that does its sums in floating point, so
-that `68/8` was 8.5 and the horizon was put back one row too low; and a
-program that could not be started below `&4000` by jumping to it, because
-the firmware's ROM is in the way until it is paged out.
+subtract.  Then: an interrupt handler that did not save the flags, so that
+once in a while a compare and its jump disagreed and the keyboard scan ran
+on over the font; an assembler that does its sums in floating point, so that
+`68/8` was 8.5 and the horizon was put back one row too low.
+
+And the worst of them, which every test passed for as long as the tests put
+machines dead in front of the gun: **the steering had its sign wrong.**  A
+machine turned by the sign of a cross product, and the sign said "turn
+away".  One that was exactly facing you came straight on, since nought has
+no sign; one that was not turned its back and drove off.  It had been like
+that since the first commit, and it was found by drawing the path of a tank
+that was supposed to be going round a wall.  With it put right the machines
+came for you properly for the first time, which is a different and much
+harder game: a player who did nothing clever used to take no hits in a
+minute and now took twenty -- so their shells were slowed to three quarters
+of yours, no more than two may be in the air, and a machine that has just
+come in holds its fire for four seconds.  Those figures were set against
+three scripted players and have not been set against a person.
 
 ## Layout
 
@@ -201,20 +260,24 @@ src/vec3d.asm      the transform: rotate, footprint, project
 src/line.asm       line drawing for mode 0, the clipper, the display list
 src/render.asm     an object list into a list of lines
 src/cpc.asm        the machine: screen, clear, keys, clock, buffer swap
+src/fdc.asm        one sector of the disc, read or written, without AMSDOS
 src/ram.asm        scratch below the program, kept out of the binary
 game/tank.asm      the frame, the tick, the player
 game/world.asm     the ground: cover, the map of it, the fence, the skyline
-game/enemy.asm     the machines, and how each kind behaves
+game/enemy.asm     the machines: how each kind behaves, and gets round things
 game/shots.asm     shells in flight
 game/hud.asm       sights, panel, scanner
-game/sound.asm     the AY: engine, gun, warning, blast
-game/flow.asm      the title, the briefing, the base, the endings
+game/sound.asm     the AY in a sector: engine, gun, warning, blast
+game/music.asm     the AY everywhere else: three voices, off the interrupt
+game/flow.asm      the title, the keys, the briefing, the base, the roll
 game/cockpit.asm   the hull you are sitting inside
 game/text.asm      two faces: a panel font, and a stroke font for the title
 tools/gen3d.py     writes src/gen_tab3d.inc
 tools/prims.py     the primitive catalogue: footprints, heights, edges, faces
 tools/genfont.py   writes game/font.inc
+tools/gentune.py   writes game/tune.inc, from the tune written out as bars
 tools/mkdsk.py     writes build/steel.dsk
+tools/mkcdt.py     writes build/steel.cdt
 tools/harness.py   builds, boots a headless CPC and gets into a sector
 ```
 
@@ -224,3 +287,8 @@ built against, and has since moved on from it.
 
 Needs [rasm](https://github.com/EdouardBERGE/rasm) to assemble.  The tests
 want a headless CPC with `run_us()`; without one, `make` still builds.
+`make cap32` wants the Caprice32 snap and `xvfb-run`, and says so and stops
+if they are not there.
+
+None of it has been run on a real CPC.  It has been run on two emulators
+that were written by different people, which is not the same thing.

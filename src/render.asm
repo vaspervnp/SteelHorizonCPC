@@ -75,12 +75,20 @@ DRAWOBJ
     or a
     sbc hl,de
     ret nc
+    ; In reach of the table?  A cell from -16 to 16 each way is, and that
+    ; is everything inside the fence.
+    ld a,(ix+3)
+    add a,16
+    cp 33
+    jr nc,DOBJFAR
+    ld a,(ix+5)
+    add a,16
+    cp 33
+    jr c,DOBJQ
+DOBJFAR
+    ; --- out past the fence: the long way, two multiplies a coordinate ---
     xor a
     ld (drot),a
-    ld a,(ix+1)
-    or (ix+2)
-    or (ix+4)
-    jp z,DOBJQ              ; scenery standing on a cell: no multiply at all
     ld bc,(dtmpz)
     ld de,(dtmpx)
     ld a,(mcam)
@@ -88,39 +96,21 @@ DRAWOBJ
     call ROTZ               ; the depth first: half of what is left is behind
     ld a,(ix+1)
     cp K_ENEMY
-    jr nz,DOBJD
+    jp nz,DOBJD
     ; An enemy is wanted on the scanner wherever it is, so it has the other
     ; half of its rotation paid for now, and the scanner takes the answer.
     call ROTX
     ld a,1
     ld (drot),a
-    ld a,(rdn)
-    cp 4
-    jr nc,DOBJD
-    inc a
-    ld (rdn),a
-    dec a
-    add a,a
-    add a,a
-    ld e,a
-    ld d,0
-    ld hl,rdbuf
-    add hl,de
-    ld de,(v3ox)
-    ld (hl),e
-    inc hl
-    ld (hl),d
-    inc hl
-    ld de,(v3oz)
-    ld (hl),e
-    inc hl
-    ld (hl),d
-    jr DOBJD
-DOBJQ
-    ; A thing on a whole cell is 256 times a small number each way, and a
-    ; small number times a cosine is a table that is made once a heading:
-    ; its place turned into the camera's frame is four reads, and the
-    ; camera's own place, turned once a frame, comes off it.
+    call RDNOTE
+    jp DOBJD
+
+    ; A place is 256 times a small number each way, plus how far into that
+    ; cell it is.  A small number times a cosine is a table that is made once
+    ; a heading: the cell's part, turned into the camera's frame, is four
+    ; reads, and the camera's own place, turned once a frame, comes off it.
+    ; OX, OZ are where four times the camera's place is to be found.
+    macro CELLROT OX,OZ
     ld a,(ix+3)
     call RTGET
     push hl
@@ -131,7 +121,7 @@ DOBJQ
     ex (sp),hl
     or a
     sbc hl,de
-    ld de,(rtpx)
+    ld de,({OX})
     or a
     sbc hl,de
     inc hl
@@ -144,7 +134,7 @@ DOBJQ
     pop hl
     pop de
     add hl,de
-    ld de,(rtpz)
+    ld de,({OZ})
     or a
     sbc hl,de
     inc hl
@@ -154,8 +144,25 @@ DOBJQ
     sra h
     rr l
     ld (v3oz),hl
+    mend
+
+DOBJQ
     ld a,1
     ld (drot),a
+    ld a,(ix+2)
+    or (ix+4)
+    jr nz,DOBJR
+    CELLROT rtpx,rtpz       ; standing on a cell: no multiply at all
+    jr DOBJD
+DOBJR
+    ; Something that moves is part of the way into its cell.  That part is
+    ; two bytes, and it is turned on its own -- four byte multiplies -- and
+    ; taken off the camera's place, so the cell's part is added as before.
+    call DOBJREM
+    CELLROT dqx,dqz
+    ld a,(ix+1)
+    cp K_ENEMY
+    call z,RDNOTE           ; the scanner wants every machine there is
 DOBJD
     ld hl,(v3oz)
     bit 7,h
@@ -609,7 +616,7 @@ DOBJEK1                     ; B = the end in front, C = the end behind
     call DOBJG              ; the end in front is where it always was
     pop bc
     call NEARCUT            ; and the other is where the edge meets the plane
-    call CLIPLINE
+    call CLIPLINET          ; which is no vertex's place: the box is told of it
     jp DOBJE
 
 DOBJG                       ; A = a vertex -> its screen place, as words, at DE
@@ -905,8 +912,6 @@ CORNN
     inc l
     ld (hl),#80
     dec l
-    ld a,1
-    ld (dnear),a
     pop bc
     ret
 
@@ -1007,6 +1012,132 @@ VCAM                        ; A = a vertex -> x, y, z in camera space, at DE
     ret
 
 ; ---------------------------------------------------------------------------
+; RDNOTE -- a machine has been turned into the camera's frame: remember where
+; it came out, for the scanner and for the sights.
+; ---------------------------------------------------------------------------
+RDNOTE
+    ld a,(rdn)
+    cp 4
+    ret nc
+    inc a
+    ld (rdn),a
+    dec a
+    add a,a
+    add a,a
+    ld e,a
+    ld d,0
+    ld hl,rdbuf
+    add hl,de
+    ld de,(v3ox)
+    ld (hl),e
+    inc hl
+    ld (hl),d
+    inc hl
+    ld de,(v3oz)
+    ld (hl),e
+    inc hl
+    ld (hl),d
+    ret
+
+; ---------------------------------------------------------------------------
+; DOBJREM -- how far into its cell a thing is, turned by the camera's heading.
+;
+; The two bytes are 0..255, never negative, so the only signs are the
+; cosine's and the sine's, and those belong to the heading: they are settled
+; when the heading changes and cost two tests here.  Each product is quartered
+; so that two of them fit in a word; SC is scaled by 255, which is put right
+; before the sum comes down to fours of a unit -- what the cell's part is in.
+;
+;   across = xr cos - zr sin        deep = xr sin + zr cos
+;
+; Out: (dqx),(dqz) = four times the camera's place, less this.
+; ---------------------------------------------------------------------------
+    macro QUARTER
+    srl h
+    rr l
+    srl h
+    rr l
+    mend
+
+DOBJREM
+    ld a,(rtcm)
+    ld c,a
+    ld b,(ix+2)
+    QMUL8                   ; xr |cos|
+    QUARTER
+    push hl
+    ld b,(ix+4)
+    QMUL8                   ; zr |cos|
+    QUARTER
+    push hl
+    ld a,(rtsm)
+    ld c,a
+    QMUL8                   ; zr |sin|
+    QUARTER
+    push hl
+    ld b,(ix+2)
+    QMUL8                   ; xr |sin|
+    QUARTER
+    pop de                  ; zr |sin|
+    pop bc                  ; zr |cos|
+    ld a,(rtq)
+    bit 1,a
+    jr z,DRM1
+    call V3NEGHL            ; cos and sin of different signs: the two sine
+    ex de,hl                ; terms change sides
+    call V3NEGHL
+    ex de,hl
+DRM1
+    add hl,bc               ; how deep, but for the cosine's sign
+    ex de,hl
+    ex (sp),hl              ; HL = xr |cos|
+    pop bc
+    or a
+    sbc hl,bc               ; how far across, but for the cosine's sign
+    ld a,(rtq)
+    rra
+    jr nc,DRM2
+    call V3NEGHL
+    ex de,hl
+    call V3NEGHL
+    ex de,hl
+DRM2
+    push de
+    call DRSCALE
+    ex de,hl
+    ld hl,(rtpx)
+    or a
+    sbc hl,de
+    ld (dqx),hl
+    pop hl
+    call DRSCALE
+    ex de,hl
+    ld hl,(rtpz)
+    or a
+    sbc hl,de
+    ld (dqz),hl
+    ret
+
+DRSCALE                     ; HL, times 255/4 -> HL, times four
+    ld a,h
+    ld e,a
+    rla
+    sbc a,a
+    ld d,a
+    add hl,de               ; the 255 undone
+    ld de,8
+    add hl,de
+    sra h
+    rr l
+    sra h
+    rr l
+    sra h
+    rr l
+    sra h
+    rr l
+    ret
+
+; ---------------------------------------------------------------------------
 ; CAMROT -- once a frame, before anything standing on a cell is drawn.
 ;
 ; Rotating the camera's own position and taking it off each object's is the
@@ -1055,6 +1186,35 @@ ROTTAB                      ; A = the heading, HL -> where it is remembered
     ld (hl),a
     add a,a
     add a,a
+    ld l,a
+    push af
+    ld h,SC/256             ; a byte's worth of each, for the part of a cell
+    ld a,(hl)
+    inc l
+    ld b,(hl)
+    inc l
+    bit 7,b
+    jr z,RTB1
+    neg
+RTB1
+    ld (rtcm),a
+    ld a,(hl)
+    inc l
+    ld c,(hl)
+    bit 7,c
+    jr z,RTB2
+    neg
+RTB2
+    ld (rtsm),a
+    ld a,b
+    xor c
+    and 2                   ; bit 1: the two are of different signs
+    ld c,a
+    ld a,b
+    and 1                   ; bit 0: the cosine is negative
+    or c
+    ld (rtq),a
+    pop af
     ld l,a
     ld h,RSC8/256
     ld e,(hl)
@@ -1176,6 +1336,11 @@ rtc     defw 0
 rts     defw 0
 rtpx    defw 0
 rtpz    defw 0
+rtcm    defb 0              ; |cos| and |sin| of it, as bytes out of SC,
+rtsm    defb 0
+rtq     defb 0              ; and their signs
+dqx     defw 0
+dqz     defw 0
 drot    defb 0
 vwide   defb 1              ; the window is the whole screen, not the slit
 

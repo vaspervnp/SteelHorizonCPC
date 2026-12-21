@@ -177,10 +177,11 @@ TXAT                        ; B = x, C = y, A = pen
 T_STEEL  defb "STEEL",0
 T_HORIZ  defb "HORIZON",0
 T_K0     defb "KEYS OR STICK",0
-T_K1     defb "LEFT RIGHT   TURN",0
-T_K2     defb "UP   DOWN    DRIVE",0
-T_K3     defb "SPACE        FIRE",0
-T_K5     defb "P  PAUSE     ESC  QUIT",0
+T_K1     defb "DRIVE",0
+T_K2     defb "TURN",0
+T_K3     defb "FIRE",0
+T_K3B    defb "PAUSE",0
+T_K5     defb "K  CHOOSE KEYS    ESC  QUIT",0
 T_K4     defb "PRESS FIRE TO BEGIN",0
 T_CREDIT defb "REVIVE8BIT - 2026 - VASPER",0
 
@@ -192,31 +193,35 @@ MENU1
     ld b,2
 MENU2
     push bc
-    call MENUDRAW
+    call MENUTEXT           ; the words, once into each buffer ...
+    call MENUTANK
     call SHOWPAGE
     pop bc
     djnz MENU2
 MENULP
-    call MENUDRAW
+    call MENUTANK           ; ... and after that only the tank, which turns
     call SHOWPAGE
     ld a,(morb)
     inc a
     and 63
     ld (morb),a
+    ld b,4                  ; a step of its turn every twelfth of a second,
+MENUW                       ; and the keys looked at every fiftieth
+    push bc
+    call HSFRAME
     call FIREDOWN
-    jr nz,MENULP
-    ret
+    pop bc
+    ret z
+    ld a,(KEYS+4)
+    bit 5,a
+    jr z,MENUK
+    djnz MENUW
+    jr MENULP
+MENUK
+    call KEYDEF             ; K: choose the keys, and come back to the title
+    jr MENU1
 
-MENUDRAW
-    ld a,0                  ; only the tank moves, so only it is cleared
-    ld (crx0),a
-    ld a,LW-1
-    ld (crx1),a
-    ld a,68
-    ld (cry0),a
-    ld a,134
-    ld (cry1),a
-    call CLSRECT
+MENUTEXT
     ld a,(PENTAB+7)
     ld (vtpen),a
     ld a,2
@@ -235,28 +240,74 @@ MENUDRAW
     ld (vty),a
     ld hl,T_HORIZ
     call VPUTSTR
+    ld a,(PENTAB+13)        ; the best there has been, and whose
+    ld b,43
+    ld c,59
+    ld hl,T_BEST
+    call PUTAT
+    ld a,70
+    ld (txx),a
+    ld a,(HISC)
+    call HSCH
+    ld a,(HISC+1)
+    call HSCH
+    ld a,(HISC+2)
+    call HSCH
+    ld a,94
+    ld (txx),a
+    ld hl,HISC+3
+    call PUTBCD
     ld a,(PENTAB+11)
     ld b,46
     ld c,138
     ld hl,T_K0
     call PUTAT
-    ld a,(PENTAB+6)
+    ld a,(PENTAB+6)         ; the keys as they stand, whatever was chosen
     ld b,22
     ld c,146
     ld hl,T_K1
     call PUTAT
+    ld a,62
+    ld (txx),a
+    xor a
+    call PUTKEY
+    ld a,82
+    ld (txx),a
+    ld a,1
+    call PUTKEY
     ld a,(PENTAB+6)
     ld b,22
     ld c,154
     ld hl,T_K2
     call PUTAT
+    ld a,62
+    ld (txx),a
+    ld a,2
+    call PUTKEY
+    ld a,82
+    ld (txx),a
+    ld a,3
+    call PUTKEY
     ld a,(PENTAB+6)
     ld b,22
     ld c,162
     ld hl,T_K3
     call PUTAT
+    ld a,62
+    ld (txx),a
+    ld a,4
+    call PUTKEY
     ld a,(PENTAB+6)
-    ld b,22
+    ld b,92
+    ld c,162
+    ld hl,T_K3B
+    call PUTAT
+    ld a,122
+    ld (txx),a
+    ld a,5
+    call PUTKEY
+    ld a,(PENTAB+6)
+    ld b,12
     ld c,170
     ld hl,T_K5
     call PUTAT
@@ -269,11 +320,21 @@ MENUDRAW
     ld b,15
     ld c,193
     ld hl,T_CREDIT
-    call PUTAT
-    ; a tank, turning slowly, to show what is coming for you
+    jp PUTAT
+
+MENUTANK                    ; a tank, turning slowly, to show what is coming
+    ld a,0                  ; only it moves, so only it is cleared
+    ld (crx0),a
+    ld a,LW-1
+    ld (crx1),a
+    ld a,65
+    ld (cry0),a
+    ld a,134
+    ld (cry1),a
+    call CLSRECT
     ld hl,0
     ld (camx),hl
-    ld hl,-2048
+    ld hl,-2304
     ld (camz),hl
     ld hl,260
     ld (camy),hl
@@ -282,7 +343,7 @@ MENUDRAW
     ld (mcam),a
     ld hl,80
     ld (vpcx),hl
-    ld hl,110
+    ld hl,108
     ld (vpcy),hl
     ld a,(morb)
     ld (MENUT+6),a          ; the heading byte of the record
@@ -298,6 +359,254 @@ MENUDRAW
 
 MENUT
     OBJ P_BOX, K_SCENERY, 0, 0, 0, 2, 3, 2, 3, 0
+
+; ---------------------------------------------------------------------------
+; Choosing the keys.  Each of the six controls is asked for in turn; whatever
+; key goes down next is it.  ESC cannot be chosen, nor K, nor a key already
+; given to something else, and the stick is not a key: it always works.
+; ---------------------------------------------------------------------------
+T_KD0    defb "CHOOSE YOUR KEYS",0
+T_KD1    defb "PRESS THE KEY FOR",0
+KDNAME   defw T_KDF, T_KDB, T_KDL, T_KDR, T_KDT, T_KDP
+T_KDF    defb "FORWARD",0
+T_KDB    defb "BACK",0
+T_KDL    defb "LEFT",0
+T_KDR    defb "RIGHT",0
+T_KDT    defb "FIRE",0
+T_KDP    defb "PAUSE",0
+
+; which keys of each row may be chosen
+KDALLOW  defb #FF,#FF,#FF,#FF,#DF,#FF,#FF,#FF,#FB,#80
+KDALL    defb #40,#41,#42,#43,#44,#45,#46,#47,#48,#49,0
+
+KEYDEF
+    call BOTHCLR
+    ld hl,KDALL             ; every row is read while a key is being chosen
+    ld de,KROWS
+    ld bc,11
+    ldir
+    xor a
+    ld (kdn),a
+KD1
+    call KDSHOW
+    call KDUP
+KD2
+    call KDSCAN             ; A = the row, C = the mask, carry if there is one
+    jr nc,KD2
+    ld b,a
+    ; given to something already?
+    ld hl,KMAP
+    ld a,(kdn)
+    or a
+    jr z,KD4
+    ld e,a
+KD3
+    ld a,(hl)
+    inc hl
+    cp b
+    jr nz,KD35
+    ld a,(hl)
+    cp c
+    jr z,KD2                ; yes: wait for another
+KD35
+    inc hl
+    dec e
+    jr nz,KD3
+KD4
+    ld (hl),b
+    inc hl
+    ld (hl),c
+    ld hl,kdn
+    inc (hl)
+    ld a,(hl)
+    cp 6
+    jr c,KD1
+    call KDSHOW
+    call KDUP
+    call KROWSET
+    ld b,25                 ; long enough to read what was chosen
+KD5
+    push bc
+    call WAITVS
+    ld b,0
+KD6
+    djnz KD6                ; out of the flyback before waiting for the next
+    pop bc
+    djnz KD5
+    ret
+
+KDUP                        ; wait until nothing that could be chosen is down
+    call KDSCAN
+    jr c,KDUP
+    ret
+
+KDSCAN                      ; carry if a key that may be chosen is down:
+    call KEYSCAN            ; A = its row, C = its mask
+    ld hl,KEYS
+    ld de,KDALLOW
+    ld b,0
+KDS1
+    ld a,(hl)
+    cpl
+    ex de,hl
+    and (hl)
+    ex de,hl
+    jr nz,KDS2
+    inc hl
+    inc de
+    inc b
+    ld a,b
+    cp 10
+    jr c,KDS1
+    or a
+    ret
+KDS2
+    ld c,a
+    neg
+    and c                   ; the lowest of them, if there are several
+    ld c,a
+    ld a,b
+    scf
+    ret
+
+KDSHOW                      ; the screen as it stands, into both buffers
+    xor a
+    ld (lbase),a
+    call KDDRAW
+    ld a,#C0
+    ld (lbase),a
+    call KDDRAW
+    xor a
+    ld (lbase),a
+    ret
+
+KDDRAW
+    ld a,(PENTAB+8)
+    ld b,40
+    ld c,24
+    ld hl,T_KD0
+    call PUTAT
+    ld a,(PENTAB+11)
+    ld b,38
+    ld c,44
+    ld hl,T_KD1
+    call PUTAT
+    xor a
+KDD1
+    push af
+    ld hl,kdn               ; the ones answered, and the one being asked
+    cp (hl)
+    jr z,KDD2
+    jr nc,KDD4
+KDD2
+    add a,a
+    ld e,a
+    ld d,0
+    ld hl,KDNAME
+    add hl,de
+    ld a,(hl)
+    inc hl
+    ld h,(hl)
+    ld l,a
+    pop af
+    push af
+    call KDROW
+    ld b,48
+    ld a,(PENTAB+6)
+    call PUTAT
+    pop af
+    push af
+    ld hl,kdn
+    cp (hl)
+    jr nc,KDD4
+    call KDROW
+    ld a,c
+    ld (txy),a
+    ld a,100
+    ld (txx),a
+    ld a,(PENTAB+7)
+    ld (txpen),a
+    pop af
+    push af
+    call PUTKEYA
+KDD4
+    pop af
+    inc a
+    cp 6
+    jr c,KDD1
+    ret
+
+KDROW                       ; A = which control -> C = the line it is on
+    ld c,a
+    add a,a
+    add a,a
+    add a,a
+    add a,a
+    sub c
+    sub c                   ; fourteen lines apart
+    add a,62
+    ld c,a
+    ret
+
+kdn     defb 0
+
+; PUTKEY -- the name of the key a control is on, at (txx) on the line and in
+; the pen of whatever was last written.  A = which control.  PUTKEYA is the
+; same without touching the pen.
+PUTKEY
+PUTKEYA
+    add a,a
+    ld e,a
+    ld d,0
+    ld hl,KMAP
+    add hl,de
+    ld a,(hl)               ; the row
+    add a,a
+    add a,a
+    add a,a
+    ld e,a
+    inc hl
+    ld a,(hl)               ; the mask: which bit is it?
+PKY1
+    rra
+    jr c,PKY2
+    inc e
+    jr PKY1
+PKY2
+    ld l,e
+    ld h,0
+    ld d,h
+    add hl,hl
+    add hl,de               ; three letters a key
+    ld de,KNAMES
+    add hl,de
+    ld b,3
+PKY3
+    push bc
+    ld a,(hl)
+    inc hl
+    push hl
+    call PUTCH
+    ld a,(txx)
+    add a,5
+    ld (txx),a
+    pop hl
+    pop bc
+    djnz PKY3
+    ret
+
+; every key on the machine, in the order of the matrix: row 0 bit 0 first
+KNAMES
+    defb "UP RT DN F9 F6 F3 ENTF. "
+    defb "LT CPYF7 F8 F5 F1 F2 F0 "
+    defb "CLRBR1RETBR2F4 SHFBSLCTL"
+    defb "HAT-  AT P  SEM:  /  .  "
+    defb "0  9  O  I  L  K  M  COM"
+    defb "8  7  U  Y  H  J  N  SPC"
+    defb "6  5  R  T  G  F  B  V  "
+    defb "4  3  E  W  S  D  C  X  "
+    defb "1  2  ESCQ  TABA  CAPZ  "
+    defb "JU JD JL JR JF2JF1   DEL"
 
 ; ---------------------------------------------------------------------------
 ; The briefing
@@ -538,6 +847,9 @@ ADDSCORE                    ; DE = an amount, in binary coded decimal
     adc a,d
     daa
     ld (score+1),a
+    ret nc
+    ld hl,#9999             ; four figures is all there is room for
+    ld (score),hl
     ret
 
 SUBSCORE                    ; DE taken off it
@@ -826,6 +1138,363 @@ ES1
     pop bc
     djnz ES1
     jp WAITFIRE
+
+; ---------------------------------------------------------------------------
+; The roll of honour: the five best scores there have been, best first, and
+; three letters for whoever made each.  It is shown when a campaign ends; a
+; score that belongs on it is put in its place and its letters are asked
+; for -- up and down to change one, fire to keep it, so the stick will do --
+; and then the whole roll is written back to the disc it came off.
+; ---------------------------------------------------------------------------
+HSN     equ 5
+HSSZ    equ 5               ; three letters, then the score as it is kept
+T_ROLL  defb "ROLL OF HONOUR",0
+T_HSE   defb "UP DOWN  CHANGE    FIRE  NEXT",0
+T_BEST  defb "BEST",0
+
+HISC
+    defb "VAS",#00,#30
+    defb "REV",#00,#25
+    defb "IVE",#00,#20
+    defb "8BT",#00,#15
+    defb "CPC",#00,#10
+HSSIG   defb "SHR1"         ; what marks the sector the roll is kept in
+
+HISCORE
+    call BOTHCLR
+    xor a
+    ld (hsent),a
+    ld hl,HISC+3
+    ld bc,HSN*256
+HS1
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    push hl
+    ld hl,(score)           ; decimal digits packed four to a word sort like
+    ex de,hl                ; the number they spell
+    or a
+    sbc hl,de
+    pop hl
+    jr c,HSIN               ; beaten: this is the place
+    inc hl
+    inc hl
+    inc hl
+    inc hl
+    inc c
+    djnz HS1
+    jp HSEND                ; not on the roll
+HSIN
+    ld a,HSN-1
+    sub c
+    jr z,HSI2               ; the last place: nothing to move down
+    ld b,a
+    add a,a
+    add a,a
+    add a,b
+    push bc
+    ld c,a
+    ld b,0
+    ld hl,HISC+(HSN-1)*HSSZ-1
+    ld de,HISC+HSN*HSSZ-1
+    lddr
+    pop bc
+HSI2
+    ld a,c
+    add a,a
+    add a,a
+    add a,c
+    ld e,a
+    ld d,0
+    ld hl,HISC
+    add hl,de
+    ld (hsat),hl
+    ld (hl),"A"
+    inc hl
+    ld (hl)," "
+    inc hl
+    ld (hl)," "
+    inc hl
+    ld de,(score)
+    ld (hl),e
+    inc hl
+    ld (hl),d
+    ld a,1
+    ld (hsent),a
+    xor a
+    ld (hscur),a
+HSE1
+    call HSSHOW
+    call HSKEY
+    ld hl,(hsat)
+    ld de,(hscur)
+    ld d,0
+    add hl,de               ; the letter being chosen
+    bit I_FIRE,a
+    jr nz,HSE4
+    bit I_UP,a
+    ld a,(hl)
+    jr z,HSE2
+    cp " "                  ; up: A to Z, then a space, and round again
+    jr z,HSE22
+    cp "Z"
+    jr z,HSE21
+    inc a
+    jr HSE3
+HSE2
+    cp " "                  ; down: the other way
+    jr z,HSE23
+    cp "A"
+    jr z,HSE21
+    dec a
+    jr HSE3
+HSE21
+    ld a," "
+    jr HSE3
+HSE22
+    ld a,"A"
+    jr HSE3
+HSE23
+    ld a,"Z"
+HSE3
+    ld (hl),a
+    jr HSE1
+HSE4
+    ld hl,hscur
+    inc (hl)
+    ld a,(hl)
+    cp 3
+    jr nc,HSE5
+    ld hl,(hsat)
+    ld e,a
+    ld d,0
+    add hl,de
+    ld (hl),"A"
+    jr HSE1
+HSE5
+    xor a
+    ld (hsent),a
+    call HSSHOW
+    call HISSAVE
+HSEND
+    call HSSHOW
+    jp WAITFIRE
+
+HSKEY                       ; wait for up, down or fire: A = what went down.
+    ld b,9                  ; Held, up and down repeat; fire does not
+HK1
+    call HSFRAME
+    push bc
+    call INPUT
+    pop bc
+    ld a,(inp)
+    and (1<<I_UP)|(1<<I_DOWN)|(1<<I_FIRE)
+    jr z,HK2
+    bit I_FIRE,a
+    jr nz,HK1
+    djnz HK1
+    ret
+HK2
+    call HSFRAME
+    call INPUT
+    ld a,(inp)
+    and (1<<I_UP)|(1<<I_DOWN)|(1<<I_FIRE)
+    jr z,HK2
+    ret
+
+HSFRAME                     ; a fiftieth of a second, by the clock
+    ld hl,frames
+    ld a,(hl)
+HSF1
+    cp (hl)
+    jr z,HSF1
+    ret
+
+HSSHOW                      ; the roll, into the buffer out of sight, and shown
+    xor a
+    ld (crx0),a
+    ld (cry0),a
+    ld a,LW-1
+    ld (crx1),a
+    ld a,LH-1
+    ld (cry1),a
+    call CLSRECT
+    ld a,(PENTAB+8)
+    ld b,45
+    ld c,24
+    ld hl,T_ROLL
+    call PUTAT
+    ld ix,HISC
+    ld b,0
+HSS1
+    push bc
+    ld a,b
+    add a,a
+    add a,a
+    add a,a
+    add a,a
+    add a,56
+    ld (txy),a              ; sixteen lines apart
+    ld a,(PENTAB+6)
+    ld (txpen),a
+    ld a,(hsent)
+    or a
+    jr z,HSS2
+    push ix
+    pop hl
+    ld de,(hsat)
+    or a
+    sbc hl,de
+    jr nz,HSS2
+    ld a,(PENTAB+7)         ; the one being written in
+    ld (txpen),a
+    ld a,(hscur)
+    ld e,a
+    add a,a
+    add a,a
+    add a,e
+    add a,62
+    ld (txx),a
+    ld a,(txy)
+    push af
+    add a,7
+    ld (txy),a
+    ld a,"-"                ; and a mark under the letter being chosen
+    call PUTCH
+    pop af
+    ld (txy),a
+HSS2
+    ld a,44
+    ld (txx),a
+    pop bc
+    push bc
+    ld a,b
+    add a,"1"
+    call PUTCH
+    ld a,62
+    ld (txx),a
+    ld a,(ix+0)
+    call HSCH
+    ld a,(ix+1)
+    call HSCH
+    ld a,(ix+2)
+    call HSCH
+    ld a,94
+    ld (txx),a
+    push ix
+    pop hl
+    inc hl
+    inc hl
+    inc hl
+    call PUTBCD
+    ld de,HSSZ
+    add ix,de
+    pop bc
+    inc b
+    ld a,b
+    cp HSN
+    jp c,HSS1
+    ld a,(hsent)
+    or a
+    ld hl,T_HSF
+    ld b,55
+    jr z,HSS3
+    ld hl,T_HSE
+    ld b,10
+HSS3
+    ld a,(PENTAB+11)
+    ld c,150
+    call PUTAT
+    jp SHOWPAGE
+
+HSCH                        ; a letter, and along one
+    call PUTCH
+    ld a,(txx)
+    add a,5
+    ld (txx),a
+    ret
+
+T_HSF   defb "PRESS FIRE",0
+hsent   defb 0              ; nonzero while letters are being chosen
+hscur   defb 0,0            ; which of the three
+hsat    defw HISC           ; and whose
+
+; --- the roll and the disc --------------------------------------------------
+; The sector is the mark, the roll, and a sum over the two.  Anything else
+; there is somebody else's, and is left exactly as it was found.
+HISLOAD
+    ld de,(HISCLOC)
+    ld a,e
+    or a
+    ret z                   ; no disc to ask
+    push de
+    call FDON
+    pop de
+    jr c,HSL9
+    call FDREAD
+    jr c,HSL9
+    call HSMINE
+    jr nz,HSL9
+    ld hl,SECBUF+4
+    ld de,HISC
+    ld bc,HSN*HSSZ
+    ldir
+HSL9
+    jp FDOFF
+
+HISSAVE
+    ld de,(HISCLOC)
+    ld a,e
+    or a
+    ret z
+    push de
+    call FDON
+    pop de
+    jr c,HSL9
+    push de
+    call FDREAD
+    pop de
+    jr c,HSL9
+    push de
+    call HSMINE             ; is it the roll that is there now?
+    pop de
+    jr nz,HSL9              ; no: then nothing is written
+    push de
+    ld hl,HISC
+    ld de,SECBUF+4
+    ld bc,HSN*HSSZ
+    ldir
+    call HSSUM
+    ld (SECBUF+4+HSN*HSSZ),a
+    pop de
+    call FDWRITE
+    jr HSL9
+
+HSMINE                      ; Z if SECBUF holds a roll
+    ld hl,SECBUF
+    ld de,HSSIG
+    ld b,4
+HSM1
+    ld a,(de)
+    cp (hl)
+    ret nz
+    inc hl
+    inc de
+    djnz HSM1
+    call HSSUM
+    ld hl,SECBUF+4+HSN*HSSZ
+    cp (hl)
+    ret
+
+HSSUM                       ; A = the sum of the mark and the roll in SECBUF
+    ld hl,SECBUF
+    ld b,4+HSN*HSSZ
+    xor a
+HSU1
+    add a,(hl)
+    inc hl
+    djnz HSU1
+    ret
 
 ; --- state ----------------------------------------------------------------
 msec defb 0

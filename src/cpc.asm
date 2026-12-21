@@ -339,23 +339,29 @@ CBN
     djnz CBL
     ret
 
+; The stack pointer is the write head for the whole of a row of characters,
+; eight lines at most, so the clock is held off for that long: under a
+; millisecond and a half at the very widest, where the interrupts are more
+; than three apart.  One that falls in it is taken late, not lost, and the
+; one that counts the frame is known by being the sixth if it comes too late
+; to see the flyback for itself.
 CB8                         ; B lines from HL down, each entered at IX
     ld (cb8sp),sp
-CB8L
     di
+CB8L
     ld sp,hl
     jp (ix)
 CLRUN2
     repeat 40
     push de
     rend
-cb8sp equ $+1
-    ld sp,0
-    ei
     ld a,h
     add a,8
     ld h,a
     djnz CB8L
+cb8sp equ $+1
+    ld sp,0
+    ei
     ret
 
 hzrow   defb #FF            ; the character row the horizon is in, if any
@@ -403,6 +409,9 @@ ISR0
     ld (flwait),a           ; whatever was asked to be shown is about to be
     inc hl
     inc (hl)                ; and a fiftieth of a second has gone by
+    ld a,(musgo)
+    or a
+    call nz,MUSTICK         ; which is also the tune's clock, when there is one
 ISR1
     pop hl
     pop af
@@ -444,10 +453,11 @@ WAITFLIP
     ret
 
 ; --- the keyboard, straight off the PPI ---------------------------------
-; Only the rows that have a key the game uses on them are read: the cursor
-; keys are on rows 0 and 1, P on 3, space on 5, ESC on 8, the stick on 9.
+; Only the rows that have a key the game uses on them are read.  Which those
+; are depends on the keys that have been chosen: KROWSET makes the list.
 KEYSCAN
-    ld bc,#F782             ; port A out, so the PSG can be told a register
+    di                      ; the tune writes to the AY from the interrupt,
+    ld bc,#F782             ; and the AY is behind this same port
     out (c),c
     ld bc,#F40E
     out (c),c
@@ -477,9 +487,50 @@ KSL
 KSX
     ld bc,#F782
     out (c),c
+    ei
     ret
 
-KROWS   defb #40,#41,#43,#45,#48,#49,0
+KROWS   defb #44,#48,#49,#40,#41,#43,#45,0,0,0,0     ; room for all ten
+
+; KROWSET -- the rows to read, from the keys in KMAP: K's row, for the
+; title, ESC's and the stick's always, and then whichever the six are on.
+KROWSET
+    ld hl,KROWS
+    ld (hl),#44
+    inc hl
+    ld (hl),#48
+    inc hl
+    ld (hl),#49
+    inc hl
+    ld (hl),0
+    ld de,KMAP
+    ld b,6
+KRS1
+    ld a,(de)
+    or #40
+    ld c,a
+    ld hl,KROWS
+KRS2
+    ld a,(hl)
+    or a
+    jr z,KRS3
+    cp c
+    jr z,KRS4
+    inc hl
+    jr KRS2
+KRS3
+    ld (hl),c               ; a row that is not being read yet
+    inc hl
+    ld (hl),0
+KRS4
+    inc de
+    inc de
+    djnz KRS1
+    ret
+
+; The six controls, in the order of the bits INPUT sets for them: forward,
+; back, left, right, fire, pause.  Each is a row of the matrix and a mask.
+KMAP    defb 0,#01, 0,#04, 1,#01, 0,#02, 5,#80, 3,#08
 
 WAITVS                      ; hold until the frame flies back
     ld b,#F5

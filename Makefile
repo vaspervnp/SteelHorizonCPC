@@ -1,8 +1,10 @@
 RASM ?= rasm
 
-ENGINE = src/vec3d.asm src/line.asm src/render.asm src/cpc.asm src/ram.asm src/gen_tab3d.inc
+ENGINE = src/vec3d.asm src/line.asm src/render.asm src/cpc.asm src/fdc.asm src/ram.asm \
+         src/gen_tab3d.inc
 GAME   = game/tank.asm game/flow.asm game/cockpit.asm game/text.asm game/font.inc \
-         game/world.asm game/enemy.asm game/shots.asm game/hud.asm game/sound.asm
+         game/world.asm game/enemy.asm game/shots.asm game/hud.asm game/sound.asm \
+         game/music.asm game/tune.inc
 
 all: build/tank.bin
 
@@ -11,6 +13,9 @@ src/gen_tab3d.inc: tools/gen3d.py tools/prims.py
 
 game/font.inc: tools/genfont.py
 	python3 tools/genfont.py
+
+game/tune.inc: tools/gentune.py
+	python3 tools/gentune.py
 
 build/tank.bin: $(GAME) $(ENGINE)
 	@mkdir -p build
@@ -37,6 +42,13 @@ soak: all
 disc: all
 	python3 tools/mkdsk.py
 
+tape: all
+	python3 tools/mkcdt.py
+
+# the disc and the tape in a second emulator, if Caprice32 is installed
+cap32: all
+	python3 tools/t_cap32.py
+
 play: all
 	python3 tools/run_game.py
 
@@ -46,4 +58,4 @@ bench: all
 clean:
 	rm -rf build
 
-.PHONY: all test soak disc play bench clean
+.PHONY: all test soak disc tape cap32 play bench clean

@@ -13,10 +13,12 @@
 S_MINE  equ 0
 S_ENEMY equ 1
 S_HEAVY equ 2
+EMAXSH  equ 2               ; how many of theirs may be in the air at once
+HITBOX  equ 224             ; how near the middle of you a shell has to come
 
 ; what is kept about each shell, beside its object
 SH_LIFE equ 0               ; moves left; nought is an empty slot
-SH_KIND equ 1
+SH_KIND equ 1               ; and, in the top half, which machine fired it
 SH_VX   equ 2
 SH_VZ   equ 4
 SHSZ    equ 6
@@ -64,6 +66,15 @@ SS0
     ld iy,SSTATE
     ld ix,SHOTDAT
     ld b,NSHOT
+    ld a,(fkind)
+    or a
+    jr z,SS1
+    ; Theirs may only have the last two slots: however many of them are
+    ; firing, there is always room for a shell of yours, and never more
+    ; than two of theirs to keep an eye on.
+    ld iy,SSTATE+(NSHOT-EMAXSH)*SHSZ
+    ld ix,SHOTDAT+(NSHOT-EMAXSH)*OBJSZ
+    ld b,EMAXSH
 SS1
     ld a,(iy+SH_LIFE)
     or a
@@ -108,8 +119,43 @@ SS2
     ld b,1
     call VEC                ; half a cell a move
     ld a,(iy+SH_KIND)
+    or a
+    jr z,SS3                ; yours: as fast as that
     cp S_HEAVY
-    jr nz,SS3
+    jr z,SS25
+    ; Theirs is three quarters as fast as yours: a shell that can be seen
+    ; coming.  Move across its path and it misses; drive down its line, or
+    ; sit still, and it does not -- and it is still half as fast again as
+    ; a tank with the engine it started with, so backing away is no answer.
+    ld hl,(vdx)
+    call SS34
+    ld (vdx),hl
+    ld hl,(vdz)
+    call SS34
+    ld (vdz),hl
+    ld a,(iy+SH_LIFE)       ; and flies as far for it: a third as long again
+    ld e,a
+    srl a
+    srl a
+    add a,e
+    srl e
+    srl e
+    srl e
+    srl e
+    add a,e
+    ld (iy+SH_LIFE),a
+    jr SS3
+SS34                        ; three quarters of HL
+    ld d,h
+    ld e,l
+    sra d
+    rr e
+    sra d
+    rr e
+    or a
+    sbc hl,de
+    ret
+SS25
     ld hl,(vdx)             ; the heavy shell is a quarter as fast: you can
     call SAR2               ; see it coming and drive out of its way
     ld (vdx),hl
@@ -121,6 +167,13 @@ SS2
     add a,a
     ld (iy+SH_LIFE),a
 SS3
+    ld a,(fown)
+    rlca
+    rlca
+    rlca
+    rlca
+    or (iy+SH_KIND)
+    ld (iy+SH_KIND),a
     ld hl,(vdx)
     ld (iy+SH_VX),l
     ld (iy+SH_VX+1),h
@@ -150,7 +203,7 @@ SH1
     push bc
     ld a,(iy+SH_LIFE)
     or a
-    jr z,SH9
+    jp z,SH9
     dec (iy+SH_LIFE)
     jr z,SHGONE
     ld l,(ix+2)
@@ -180,10 +233,26 @@ SH1
     call OCCAT
     jr z,SH2
     cp OC_BEACON
-    jr nz,SHGONE            ; cover: it stops here
+    jr nz,SHROCK            ; cover: it stops here
     ld a,(iy+SH_KIND)
     or a
     call nz,BEACONHIT       ; theirs, and it found the beacon
+    jr SHGONE
+SHROCK
+    ld a,(iy+SH_KIND)
+    and #30
+    jr z,SHGONE             ; one of yours
+    sub #10                 ; one of theirs: the machine that fired it has no
+    ld e,a                  ; shot from where it stands, and is told so
+    ld d,0
+    ld hl,ESTATE+E_TYPE
+    add hl,de
+    ld a,(hl)
+    or a
+    jr z,SHGONE             ; (a Scout never stands anyway)
+    ld de,E_MODE-E_TYPE
+    add hl,de
+    ld (hl),RESTLESS
     jr SHGONE
 SH2
     ld a,(iy+SH_KIND)
@@ -202,7 +271,8 @@ SH9
     ld de,SHSZ
     add iy,de
     pop bc
-    djnz SH1
+    dec b
+    jp nz,SH1
     ret
 SHMINE
     call HITTHEM
@@ -217,7 +287,7 @@ HITYOU
     or a
     sbc hl,de
     call ABSHL
-    ld de,300
+    ld de,HITBOX
     or a
     sbc hl,de
     ret nc
@@ -227,11 +297,12 @@ HITYOU
     or a
     sbc hl,de
     call ABSHL
-    ld de,300
+    ld de,HITBOX
     or a
     sbc hl,de
     ret nc
     ld a,(iy+SH_KIND)       ; a heavy shell counts twice
+    and 3
     call PHIT
     scf
     ret
