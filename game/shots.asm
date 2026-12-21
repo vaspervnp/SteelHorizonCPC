@@ -319,10 +319,10 @@ HITTHEM
     ld (hsz),hl
     ld a,(ix+6)
     ld (hsyaw),a
-    xor a
+    ld ix,ENEMYDAT
+    ld iy,ESTATE
+    ld b,NENEMY
 HT1
-    push af
-    call ENSLOT
     ld a,(iy+E_ALIVE)
     dec a
     jr nz,HT8               ; only a machine still driving can be struck
@@ -346,18 +346,21 @@ HT1
     or a
     sbc hl,de
     jr nc,HT8
+    ld a,NENEMY
+    sub b
+    ld (eidx),a             ; which one it was: the orders may have marked it
     ld a,(hsyaw)
     call ENHIT
-    pop af
     pop iy
     pop ix
     scf
     ret
 HT8
-    pop af
-    inc a
-    cp NENEMY
-    jr nz,HT1
+    ld de,OBJSZ
+    add ix,de
+    ld de,ESZ
+    add iy,de
+    djnz HT1
     pop iy
     pop ix
     or a

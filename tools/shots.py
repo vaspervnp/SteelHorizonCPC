@@ -56,7 +56,7 @@ def live_enemy(cpc, S, slot, kind, x, z, yaw=32, hull=None):
     cpc.write_ram(a + 6, bytes([yaw, t[1], t[2], t[3], t[4], 0]))
     st = S["ESTATE"] + slot * ESZ
     cpc.write_ram(st, bytes([1, kind, t[5] if hull is None else hull, 20, 0, 0, 0, 0,
-                             t[7], 0, 0, 0, 0, 0, 0, t[6]]))
+                             0, 0, 0, 0, 0, 0, 0, t[6]]))
 
 
 def shot(cpc, path):

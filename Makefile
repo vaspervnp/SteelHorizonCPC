@@ -52,8 +52,11 @@ cap32: all
 play: all
 	python3 tools/run_game.py
 
+# what a frame costs with the machines parked, and what a tick costs with
+# them alive
 bench: all
 	python3 tools/t_frame.py
+	python3 tools/t_tick.py
 
 clean:
 	rm -rf build

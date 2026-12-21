@@ -10,22 +10,22 @@ same scene every time:
 
 | | at the start | now |
 | --- | --- | --- |
-| open ground | 80415, 12.4 a second | 12225 of work, **held at 50** |
-| three machines, one close | 179702, 5.6 a second | 63494, **15.7 a second** |
-| the middle of the field, across its cover | -- | 42356, 23.6 a second |
-| hard up against cover | -- | 45462, 22.0 a second |
+| open ground | 80415, 12.4 a second | 12162 of work, **held at 50** |
+| three machines, one close | 179702, 5.6 a second | 63291, **15.8 a second** |
+| the middle of the field, across its cover | -- | 42212, 23.7 a second |
+| hard up against cover | -- | 45278, 22.1 a second |
 
 **The second line is the bench, not the fight.**  Parked machines do not
-think.  With three Tanks alive round you, steering, feeling their way and
-firing, a frame timed directly is 70 to 80 milliseconds: twelve to fourteen
-a second.  A fiftieth of a second of the game costs about three milliseconds
-then, and a frame that slow plays three or four of them.
+think.  With three alive round you, steering, feeling their way and firing,
+a fiftieth of a second of the game costs **1.6 to 2.3 milliseconds** -- it
+was 2.0 to 3.7 -- and a frame in a fight plays two to four of them on top of
+its picture.  `tools/t_tick.py` stages five fights and times it.
 
-The binary is 23014 bytes at `&2000` and ends two kilobytes short of the
-second screen; the tables are 4096 of them.  `make test` passes, 117 checks;
-`make soak` passes: a minute of random keys in each of the nine sectors, then
-ten minutes of the whole game.  `make cap32` passes: the disc on a 6128 and
-the tape on a 464, in a second emulator.
+The binary is 24082 bytes at `&2000` and ends 494 bytes short of the second
+screen; the tables are 4096 of them.  `make test` passes, 132 checks; `make
+soak` passes: a minute of random keys in each of the nine sectors, then ten
+minutes of the whole game.  `make cap32` passes: the disc on a 6128 and the
+tape on a 464, in a second emulator.
 
 ---
 
@@ -281,18 +281,147 @@ swaps the buffers, the keyboard scan under it, and the disc controller.
 
 ---
 
+## Done after that: four of the six
+
+Numbers three to six of the list this file ended with last time.  The other
+two need a person and a machine.
+
+### 3. What a tick costs
+
+Measured first, in fights and not on the bench, and it was not where the
+list said.  Steering was a sixth of it.  More than a third was a machine's
+step: every one of the three, every other tick, asked the map twice and you
+twice whether it might move -- standing still included.  And once you were
+driving anywhere near them the dearest single thing was your own step, which
+asked every machine in turn.
+
+| a tick, microseconds, over 96 of them | before | now | the worst, before | now |
+| --- | --- | --- | --- | --- |
+| three Tanks coming on, you standing | 1954 | 1635 | 3071 | 2885 |
+| three Tanks coming on, you driving and firing | 3407 | 2235 | 5486 | 3211 |
+| three Tanks standing off, you driving into them | 3700 | 2304 | 5246 | 3133 |
+| a Scout, a Tank and a Heavy, you driving | 3527 | 2261 | 5376 | 3098 |
+| three Tanks down one line, you standing | 2070 | 1659 | 3549 | 3200 |
+
+**A step that has nothing to ask asks nothing.**  A machine that is standing
+has no step.  One still on the half-cell it was on has nothing to ask the
+map: a step is under half a cell, so that is one bit of each low byte, and
+it is most steps.  And once every four ticks one pass over the three
+machines notes which of them you are within four cells of, and which are
+within three and five of each other; a machine with nothing noted is asked
+nothing, and you ask only the ones that are.  Three machines driving took
+1285 microseconds a move and take 726; three standing off took 1921 and take
+147.
+
+**A step is kept for as long as the heading is.**  It depends on nothing
+else.  A think coming on is 1471 down to 1158; standing, 888 to 749.
+
+**Which way to turn** is the same two byte multiplies, with the squeeze read
+off the top bytes instead of found by halving and looking, and the forward
+vector read straight out of the table: 467 to 374, and the same answer on
+1914 inputs out of 1914.
+
+**It is the same game.**  With the machines left unsolid to each other --
+which is the next item -- seven staged fights were played for 1500 ticks in
+the old build and the new, and every position, heading, shell and hull point
+was compared after every tick.  Six are the same to the last tick.  The
+seventh parts at the forty-ninth, over one thing that was let stand: a Scout
+brushing the corner of the square it keeps you out of used to stop for a
+move, and now slides round it, because the whole step is asked about before
+either half.  With that one thing put back in a scratch copy, all seven are
+the same.
+
+That comparison found what the tests had not.  The first cut of your own
+step handed the wrong column to the test for a machine in your way whenever
+the map had not been asked, so you could drive into a machine from the side.
+Every test drove at one head on.  There is one now that does not.
+
+**What it bought** is half the estimate this file made.  A millisecond a
+tick it is, wherever you are driving; the two or three a frame it is not.
+The picture is most of a frame and none of this touched it: the bench is
+where it was.  In three staged frames with three machines alive in the
+sights, the game's share went from 4617 microseconds to 3915, 3881 to 2464
+and 3788 to 2324 -- three quarters of a millisecond to one and a half, in
+frames of forty-five.  The worst tick there is, which is what a frame
+stumbles on, is three milliseconds where it was five and a half.
+
+### 4. Machines are solid to each other
+
+No two may come nearer than two cells, both ways at once -- a Tank is two
+cells long.  Two that are already that near may always move, or they could
+never part; a Drone is in nobody's way and nobody is in its; and nothing
+comes in on top of a machine that is out, which it used to do 17 times in
+120.
+
+They do more than stop.  A look ahead sees another machine as it sees a
+wall, so one coming up behind another turns aside, goes round it, and stands
+beside it: three that come down one line end up abreast.  Two that meet nose
+to nose along a wall each step out and pass.  A Scout alone does not look:
+it is never still long enough to be stuck behind anything, and it slides
+past the others as it would past a wall.
+
+What it costs is in the table above -- the one pass every four ticks, about
+a hundred microseconds a tick at the worst -- and it costs you something as
+well.  Three Tanks that used to arrive in a heap, where one line of fire did
+for all of them, now stand in a row.  Eight games each, a scripted player
+who turns to the nearest machine and fires when it is lined up; games won,
+and the hull points it lost on average:
+
+| | fires at once, before | now | half a second slow, before | now |
+| --- | --- | --- | --- | --- |
+| sector 1, two hull points | 8 of 8, 0.0 | 8 of 8, 0.0 | 3 of 8, 1.4 | 4 of 8, 1.5 |
+| sector 2, two hull points | 8 of 8, 0.6 | 6 of 8, 1.0 | 1 of 8, 1.9 | 0 of 8, 2.0 |
+| sector 4, the beacon | 7 of 8, 0.1 | 7 of 8, 0.1 | 0 of 8 | 0 of 8 |
+| sector 5, three hull points | 8 of 8, 0.6 | 7 of 8, 1.1 | 1 of 8, 2.8 | 1 of 8, 2.9 |
+
+Eight games is not many, and most of that is inside what eight games can
+tell apart.  The second sector's quick player is the one line that moved.
+And the player who drives in circles and never fires, who used to go two
+minutes in the first sector without a mark on him, is now destroyed there
+after seventy seconds, or ninety.
+(With Scouts looking ahead like the rest, the fifth sector's went to 4 of 8:
+Scouts dodging round each other are much harder to hit.  That is why they
+do not.)  Nothing about the guns was changed to make up for it, and one
+thing was tried: a Tank and a Heavy made to wait longer between shells
+played every one of the thirty-two games that have Tanks in them exactly as
+before, to the second.  What kills a script is a machine's *first* shell.
+
+### 5. The disc remembers the keys
+
+The six keys go in the sector the roll is in, after it, under the same sum:
+written when they are chosen, and again whenever a score is.  The mark is
+`SHR2` now, so a roll written by the last build is somebody else's sector
+and is left alone.  Keys read off a disc are only taken if every one of them
+is a key -- a row there is, a bit on it -- because a sum can be right about
+nonsense.  The tests choose six on the title, check the sector, run the disc
+again and play with them; and check that a sector without the mark is not
+written when keys are chosen either.
+
+### 6. M and W
+
+They are five wide, and everything else is still four: in four columns an M
+and a W are the same block with its two full rows a line higher or lower.
+A row of the face is five bits now, and whatever writes one of the two moves
+along six.  The letters on the roll are six apart whatever they are, so the
+mark under the one being chosen stays under it.
+
+---
+
 ## Left
 
 In the order I would do them.
 
 ### 1. A person at the controls
 
-The balance was set against scripts.  The table above says a slow player
-does not get through the second sector on two hull points, and a script that
-drives straight down a gun's line is not how anyone plays -- but nobody has
-played it since the machines learnt to steer.  This is the first thing to
-do, and it needs no code: `ETYPE` in `game/enemy.asm` is one line a machine,
-and `FIRSTSHOT`, `GUNRANGE` and `HITBOX` are one number each.
+The balance was set against scripts, and still is.  The table above says a
+player half a second slow does not get through the second sector on two hull
+points, and that the machines standing abreast have made it a little harder
+again -- but a script that drives straight down a gun's line is not how
+anyone plays, and nobody has played it since the machines learnt to steer.
+This is the first thing to do, and it needs no code.  `ETYPE` in
+`game/enemy.asm` is one line a machine; `GUNRANGE` and `HITBOX` are one
+number each; and the one the scripts say matters most is `FIRSTSHOT`, how
+long a machine that has just come in holds its fire.
 
 ### 2. See it on a real machine
 
@@ -301,34 +430,24 @@ wants glass: the buffer swap from the interrupt inside the flyback, on each
 kind of CRTC; and the disc -- the 765 loop moves a byte every 32
 microseconds with 24 of them used, as the firmware's own does, but it has
 only ever moved bytes for emulators, which do not mind how long it takes.
-It writes one sector and only over its own mark; try it first on a disc
-that does not matter.
+It writes one sector and only over its own mark, now when keys are chosen as
+well as when a score is made; try it first on a disc that does not matter.
 
-### 3. What a tick costs
+### 3. Room
 
-Three milliseconds with three machines driving, where it was two and a half
-before they could find their way.  Most of it is asking which way to turn
-(470 microseconds a think), working out a step that has usually not changed
-since the last think (ENSPEED, 150), and testing every step against the
-map.  Keeping the last step and the last answer for a think or two would
-take a third off -- **an estimate: a millisecond a tick, two or three a
-frame in a fight**.
+The binary ends 494 bytes short of the second screen.  The quickest couple
+of hundred back are the passes that were unrolled a machine at a time for
+speed; but the next thing of any size has to pay for itself in bytes before
+it is written.
 
-### 4. Machines are not solid to each other
+### 4. What is left of a tick
 
-They pass through one another.  It shows most when two go round the same
-wall the same way.
-
-### 5. The keys are forgotten
-
-The roll goes on the disc and the six keys do not.  There is room in the
-same sector.
-
-### 6. M and W
-
-In the four-by-five face they are each other upside down, which is right,
-and at a glance they are the same letter, which matters now that the title
-names keys.
+Which way to turn is two byte multiplies and a squeeze, 374 microseconds,
+and that is its floor; a think is 750 to 1250 and a machine's step 240.
+Keeping the answer for a think when a machine is already facing you would
+take another two or three hundred off -- and would not be the same game tick
+for tick, so it wants the scripts run again.  You pushing at a machine that
+will not move is 600 a tick, which nobody does for long.
 
 ---
 
@@ -348,6 +467,9 @@ A tank does not need it.
 **Scores on the tape.**  A tape that is written to is a different machine's
 worth of trouble.  The roll lasts the evening there.
 
-**More than three machines at once.**  Three close in is 65ms to draw and
-three more a tick to think.  The campaign varies what they are and what
+**More than three machines at once.**  Three close in is 63ms to draw and
+two more a tick to think.  The campaign varies what they are and what
 they want instead.
+
+**Slower guns, to make up for machines that stand abreast.**  Tried: not one
+scripted game in thirty-two went differently.  See above.

@@ -102,6 +102,15 @@ def image(files):
     return bytes(out)
 
 
+def kept(body, sym):
+    """The sector the game keeps things in, as it is to begin with: its mark,
+    the roll of honour and the six keys as the game has them, and their sum."""
+    at = sym["LOADADR"]
+    part = lambda name, n: bytes(body[sym[name] - at:sym[name] - at + n])
+    data = part("HSSIG", 4) + part("HISC", sym["HSSIG"] - sym["HISC"]) + part("KMAP", 12)
+    return (data + bytes([sum(data) & 0xFF])).ljust(BLOCK, b"\0")
+
+
 def main():
     build = os.path.join(HERE, "build")
     sym = {}
@@ -116,19 +125,15 @@ def main():
     body = bytearray(body)
     loader = ('10 MEMORY &%X:LOAD"TANK.BIN",&%X:CALL &%X\r\n' % (at - 1, at, at)).encode()
     loader += b"\x1A"
-    # the roll as the game has it to begin with, behind its mark, and summed
-    n = sym["HSSIG"] - sym["HISC"]
-    roll = body[sym["HSSIG"] - at:sym["HSSIG"] - at + 4] + body[sym["HISC"] - at:sym["HISC"] - at + n]
-    scores = (bytes(roll) + bytes([sum(roll) & 0xFF])).ljust(BLOCK, b"\0")
     files = [("DISC", "BAS", loader), ("TANK", "BIN", bytes(128 + len(body))),
-             ("SCORES", "DAT", scores)]
+             ("SCORES", "DAT", kept(body, sym))]
     track, sector = where(layout(files)["SCORES"])
     body[sym["HISCLOC"] - at] = sector          # and the game is told where it is
     body[sym["HISCLOC"] - at + 1] = track
     files[1] = ("TANK", "BIN", header("TANK", "BIN", at, at, len(body)) + bytes(body))
     out = os.path.join(build, "steel.dsk")
     open(out, "wb").write(image(files))
-    print("%s: TANK.BIN %d bytes at &%04X, DISC.BAS to run it, and the roll on track %d sector &%02X"
+    print("%s: TANK.BIN %d bytes at &%04X, DISC.BAS to run it, the roll and the keys on track %d sector &%02X"
           % (out, len(body), at, track, sector))
 
 

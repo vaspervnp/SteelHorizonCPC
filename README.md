@@ -14,14 +14,14 @@ make            # the tables, the fonts, the tune, build/tank.bin
 make disc       # build/steel.dsk: put it in a CPC and type RUN"DISC
 make tape       # build/steel.cdt: for a 464, RUN"" and press PLAY
 make play       # a few seconds of sector one in a headless CPC, as a sheet
-make bench      # where a frame's microseconds actually go
+make bench      # where a frame's microseconds go, and what a tick costs
 make test       # the arithmetic, the picture, the rules, the disc
 make soak       # a monkey at the controls: every sector, then ten minutes
 make cap32      # the disc and the tape in a second emulator, Caprice32
 ```
 
 `build/steel.dsk` is a plain DATA-format disc with the game, a one-line
-loader and the roll of honour on it.  `build/steel.cdt` is the same game as
+loader, and the roll of honour and the keys you chose on it.  `build/steel.cdt` is the same game as
 a tape, for a machine with no disc drive.  The binary itself,
 `build/tank.bin`, loads at `&2000` and is entered there.  It takes over the
 machine: mode 0, both ROMs paged out, so all 64K is RAM and the timing is
@@ -33,14 +33,15 @@ ours.  It runs on a 464 as it stands.
     space             fire                    buttons fires
     P                 pause
     ESC               give the sector up
-    K                 on the title: choose your own six keys
+    K                 on the title: choose your own six keys;
+                      the disc remembers them
 ```
 
 Nine sectors, five kinds of machine that behave differently from each other
-and find their way round cover to get at you, four kinds of orders, a base
-between sectors where the salvage you took is the money you spend, a tune
-wherever there is no engine to listen to, and a roll of honour that the disc
-remembers.  The whole design is in [docs/design.md](docs/design.md); what
+and find their way round cover, and round each other, to get at you, four
+kinds of orders, a base between sectors where the salvage you took is the
+money you spend, a tune wherever there is no engine to listen to, and a roll
+of honour that the disc remembers.  The whole design is in [docs/design.md](docs/design.md); what
 was done to get here, with what each piece bought, and what is still worth
 doing, is in [plan.md](plan.md).
 
@@ -98,16 +99,16 @@ close.
 
 | microseconds | open ground | the field | against cover | three machines |
 | --- | --- | --- | --- | --- |
-| reading the keys and the stick | 515 | 524 | 528 | 524 |
-| the game, with the machines parked | 500 | 1047 | 1158 | 1576 |
-| the mountains | 1234 | 1246 | 2072 | 1208 |
-| the world, into a list of lines | 4531 | 19176 | 23139 | 34348 |
-| the fence | 179 | 179 | 183 | 183 |
-| clearing what was drawn | 1922 | 7510 | 7629 | 10059 |
-| drawing the list | 1608 | 10917 | 9000 | 12573 |
-| sights, panel, scanner | 1675 | 1696 | 1692 | 2962 |
-| **work in a frame** | **12225** | **42356** | **45462** | **63494** |
-| **frames a second** | **50** | **23.6** | **22.0** | **15.7** |
+| reading the keys and the stick | 515 | 524 | 519 | 515 |
+| the game, with the machines parked | 427 | 903 | 973 | 1371 |
+| the mountains | 1234 | 1251 | 2077 | 1222 |
+| the world, into a list of lines | 4537 | 19160 | 23139 | 34328 |
+| the fence | 179 | 185 | 183 | 179 |
+| clearing what was drawn | 1926 | 7513 | 7629 | 10061 |
+| drawing the list | 1603 | 10919 | 9000 | 12582 |
+| sights, panel, scanner | 1680 | 1696 | 1697 | 2972 |
+| **work in a frame** | **12162** | **42212** | **45278** | **63291** |
+| **frames a second** | **50** | **23.7** | **22.1** | **15.8** |
 
 Open ground is twelve milliseconds of work and then a wait: it is held to the
 display's fifty.
@@ -115,13 +116,29 @@ display's fifty.
 **One row of that table flatters the game, and it is the second.**  The
 scenes are fixed so that two builds can be compared, which means the
 machines in them are parked and are not thinking.  A machine that is driving
-costs real time: with three of them hunting you, a fiftieth of a second of
-the game is about **three milliseconds** -- steering is 470 microseconds a
-think, feeling the ground ahead another 250, and nothing may step into
-anything else.  A frame that takes three fiftieths to draw plays three of
-those.  Timed directly, with three Tanks alive round you, thinking and
-firing, a frame is **70 to 80 milliseconds: twelve to fourteen a second**,
-not 15.7.
+costs real time, and `tools/t_tick.py` says how much: it stages five fights
+with three machines alive and calls the game's own tick ninety-six times in
+each.
+
+| a tick, microseconds | the mean | the worst |
+| --- | --- | --- |
+| three Tanks coming on, you standing | 1635 | 2885 |
+| three Tanks coming on, you driving and firing | 2235 | 3211 |
+| three Tanks standing off, you driving into them | 2304 | 3133 |
+| a Scout, a Tank and a Heavy, you driving | 2261 | 3098 |
+| three Tanks down one line, you standing | 1659 | 3200 |
+
+Steering is 374 microseconds a think and feeling the way ahead another 250;
+nothing may step into anything else, and what keeps that cheap is not
+asking.  A machine that is standing has no step to take.  One still on the
+half-cell it was on has nothing to ask the map.  And once every four ticks
+one pass notes which machines are anywhere near you and near each other, so
+that the rest are asked nothing and ask nothing.  It used to be 2.0 to 3.7
+milliseconds a tick, the worst of them five and a half.
+
+A frame that takes three fiftieths to draw plays three of those on top of
+its picture: with three machines alive in the sights, the game is two and a
+half to four milliseconds of a frame and the picture is the other forty.
 
 Where this started, the open-ground frame was 80415 and the three machines
 were 179702: 12.4 and 5.6 frames a second.  (The ground is not quite the
@@ -207,19 +224,23 @@ a still scene at forty odd moments, which must all be the same picture --
 the buffers are swapped by an interrupt while the next frame is already
 being worked out, and this is what says nothing is ever shown half drawn.
 
-`tools/t_play.py` plays the rules, nearly sixty of them, one at a time: a
+`tools/t_play.py` plays the rules, more than sixty of them, one at a time: a
 shell reaches a tank and is paid for; cover stops a shell, theirs as well; a
 machine that is not facing you turns until it is; a Tank goes round a wall
 to get at you, and the next one goes round the other way; a Drone rams and
 nobody is paid; the Dreadnought's front plate rings and its back does not; a
-machine is as solid as a wall, and so are you to it; six keys can be chosen
-and the old ones stop working; three seconds are three seconds whatever was
-drawn.  `t_flow.py` walks title, briefing, sector, debrief and base;
-`t_disc.py` puts the disc in a 6128, types `RUN"DISC`, gets a score onto the
-roll and checks the sector it was written to, byte for byte -- and that a
-sector without the game's mark on it is never written at all.  `t_soak.py`
-leaves a monkey at the controls for a minute in every sector and then ten
-minutes of the whole game, and checks the machine is still the game.
+machine is as solid as a wall, from whichever side you come at it, and so
+are you to it; no machine drives through another, three that come down one
+line end up abreast, two that meet along a wall get past each other, and
+none comes in on top of one that is out; six keys can be chosen and the old
+ones stop working; three seconds are three seconds whatever was drawn.
+`t_flow.py` walks title, briefing, sector, debrief and base; `t_disc.py`
+puts the disc in a 6128, types `RUN"DISC`, gets a score onto the roll and
+checks the sector it was written to, byte for byte; chooses six keys, runs
+the disc again and plays with them -- and checks that a sector without the
+game's mark on it is never written at all.  `t_soak.py` leaves a monkey at
+the controls for a minute in every sector and then ten minutes of the whole
+game, and checks the machine is still the game.
 
 All of that is one emulator, and an emulator is somebody's reading of the
 machine.  So `tools/t_cap32.py` puts the same disc in a second one,
@@ -253,6 +274,15 @@ of yours, no more than two may be in the air, and a machine that has just
 come in holds its fire for four seconds.  Those figures were set against
 three scripted players and have not been set against a person.
 
+And one that no test caught, because every test drove at a machine head on.
+When the game was made cheaper, the old build and the new were played side
+by side in staged fights and every position, heading, shell and hull point
+compared after every tick.  They parted at the forty-fourth: you could drive
+into a machine from the side.  Put right, six fights in seven are the same
+for thirty seconds, tick for tick, and the seventh differs by the one thing
+that was meant to -- and there is a test now that comes at a machine from
+the side.
+
 ## Layout
 
 ```
@@ -279,6 +309,8 @@ tools/gentune.py   writes game/tune.inc, from the tune written out as bars
 tools/mkdsk.py     writes build/steel.dsk
 tools/mkcdt.py     writes build/steel.cdt
 tools/harness.py   builds, boots a headless CPC and gets into a sector
+tools/t_frame.py   what a frame costs, with the machines parked
+tools/t_tick.py    what a tick costs, with them alive
 ```
 
 The tables and the primitive catalogue began in

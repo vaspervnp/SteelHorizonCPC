@@ -51,11 +51,8 @@ def doctored(S):
     body[i + 3:i + 6] = b"\0\0\0"
     body[sc + 1 - at] = 0x45
     loader = ('10 MEMORY &%X:LOAD"TANK.BIN",&%X:CALL &%X\r\n' % (at - 1, at, at)).encode() + b"\x1A"
-    n = S["HSSIG"] - S["HISC"]
-    roll = body[S["HSSIG"] - at:S["HSSIG"] - at + 4] + body[S["HISC"] - at:S["HISC"] - at + n]
-    scores = (bytes(roll) + bytes([sum(roll) & 0xFF])).ljust(mkdsk.BLOCK, b"\0")
     files = [("DISC", "BAS", loader), ("TANK", "BIN", bytes(128 + len(body))),
-             ("SCORES", "DAT", scores)]
+             ("SCORES", "DAT", mkdsk.kept(body, S))]
     track, sector = mkdsk.where(mkdsk.layout(files)["SCORES"])
     body[S["HISCLOC"] - at], body[S["HISCLOC"] - at + 1] = sector, track
     files[1] = ("TANK", "BIN", mkdsk.header("TANK", "BIN", at, at, len(body)) + bytes(body))

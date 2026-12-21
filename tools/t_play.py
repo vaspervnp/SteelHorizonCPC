@@ -261,6 +261,110 @@ c.write_ram(S["ESTATE"] + 5, bytes([250]))       # looking for a shot: it keeps 
 c.run_frames(250)
 gap = epos(c, 0)[1] - s16(word(c, S["CAMZ"]))
 check("and so are you to it", 500 <= gap <= 560, "  %d units" % gap)
+c = sector(0)
+clear_ground(c)
+shots.place(c, S, 0, -2560, 16)                  # you, facing east
+shots.live_enemy(c, S, 0, TANK, 6 * 256, -2560, yaw=48)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+c.key_down(K_UP)
+c.run_frames(200)
+c.key_up(K_UP)
+gap = epos(c, 0)[0] - s16(word(c, S["CAMX"]))
+check("from whichever side you come at it", 500 <= gap <= 560, "  %d units" % gap)
+
+
+def meeting(setup, n, frames):
+    """Machines left to it for a while: how near any two of them came to each
+    other, and where they all ended up."""
+    c = sector(0)
+    clear_ground(c)
+    setup(c)
+    nearest = 99999
+    for _ in range(frames // 10):
+        for i in range(n):
+            c.write_ram(S["ESTATE"] + i * ESZ + 3, bytes([250]))      # none of them fires
+        c.write_ram(S["PLIVES"], bytes([9]))
+        c.run_frames(10)
+        at = [epos(c, i) for i in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if est(c, i, 0) == 1 and est(c, j, 0) == 1:
+                    nearest = min(nearest, max(abs(at[i][0] - at[j][0]), abs(at[i][1] - at[j][1])))
+    return nearest, at, c
+
+
+def behind(c):                                   # one standing at its range, one coming down the same line
+    shots.live_enemy(c, S, 0, TANK, 0, -2560 + 700, yaw=32)
+    shots.live_enemy(c, S, 1, TANK, 0, -2560 + 2300, yaw=32)
+
+
+def in_file(c):
+    shots.live_enemy(c, S, 0, TANK, 0, -2560 + 1300, yaw=32)
+    shots.live_enemy(c, S, 1, TANK, 60, -2560 + 1900, yaw=32)
+    shots.live_enemy(c, S, 2, TANK, -60, -2560 + 2500, yaw=32)
+
+
+def head_on(c):                                  # along the far side of a long wall, towards each other
+    for k in range(-4, 5):
+        rock(c, k * 256, -2560 + 4 * 256)
+    shots.live_enemy(c, S, 0, TANK, -1100, -2560 + 5 * 256 + 60, yaw=16)
+    shots.live_enemy(c, S, 1, TANK, 1100, -2560 + 5 * 256 + 60, yaw=48)
+
+
+def through(c):                                  # a Drone, and a Tank standing between it and you
+    shots.live_enemy(c, S, 0, TANK, 0, -2560 + 700, yaw=32)
+    shots.live_enemy(c, S, 1, DRONE, 0, -2560 + 2000, yaw=32)
+    c.write_ram(S["ESTATE"] + ESZ + 3, bytes([0]))
+
+
+near, at, c = meeting(behind, 2, 600)
+pic(c, "abreast")
+check("a machine does not drive through another", near >= 512, "  never nearer than %d units" % near)
+check("it goes round it, and stands beside it", abs(at[1][0]) >= 512 and at[1][1] + 2560 < 3 * 256 + 128,
+      "  it ends at %d,%d" % (at[1][0], at[1][1] + 2560))
+near, at, c = meeting(in_file, 3, 600)
+check("three down one line end up abreast", near >= 512 and all(z + 2560 < 3 * 256 + 128 for _, z in at),
+      "  nearest %d; %s" % (near, ", ".join("%d,%d" % (x, z + 2560) for x, z in at)))
+near, at, c = meeting(head_on, 2, 900)
+check("two that meet along a wall get past each other", near >= 512 and all(z + 2560 < 4 * 256 for _, z in at),
+      "  nearest %d; %s" % (near, ", ".join("%d,%d" % (x, z + 2560) for x, z in at)))
+c = sector(0)
+clear_ground(c)
+through(c)
+c.write_ram(S["ESTATE"] + 3, bytes([250]))
+l0 = b(c, "PLIVES")
+for _ in range(40):
+    c.write_ram(S["ESTATE"] + 3, bytes([250]))
+    c.run_frames(10)
+    if est(c, 1, 0) != 1:
+        break
+check("a Drone goes through whatever is in its way", est(c, 1, 0) != 1 and b(c, "PLIVES") == l0 - 1,
+      "  alive %d, hull %d -> %d" % (est(c, 1, 0), l0, b(c, "PLIVES")))
+# Machines come in eight cells off, on a bearing out of a hat.  Two are stood
+# on that ring, where one coming in at random would land on one of them one
+# time in six; forty come in, and none does.
+c = sector(0)
+clear_ground(c)
+shots.place(c, S, 0, 0, 0)                       # you, in the middle of the field
+c.write_ram(S["OBJMAX"], bytes([3]))
+spots = ((0, 2048), (2048, 0))
+came, worst = 0, 99999
+c.write_ram(S["ESTATE"] + 2 * ESZ, bytes([0, 0, 0, 1]))               # the third is due in at once
+for _ in range(600):
+    for i, (x, z) in enumerate(spots):
+        shots.live_enemy(c, S, i, TANK, x, z, yaw=32)
+        c.write_ram(S["ESTATE"] + i * ESZ + 3, bytes([250]))
+    c.write_ram(S["PLIVES"], bytes([9]))
+    if est(c, 2, 0) == 1:
+        x, z = epos(c, 2)
+        worst = min(worst, min(max(abs(x - sx), abs(z - sz)) for sx, sz in spots))
+        came += 1
+        c.write_ram(S["ESTATE"] + 2 * ESZ, bytes([0, 0, 0, 1]))       # and away again, to come in afresh
+        if came == 40:
+            break
+    c.run_frames(1)
+check("a machine does not come in on top of one that is out", came == 40 and worst >= 512,
+      "  %d came in, the nearest %d units from one" % (came, worst))
 
 print("\nthe Dreadnought")
 c = sector(8)

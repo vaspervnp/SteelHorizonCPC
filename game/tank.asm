@@ -102,29 +102,24 @@ VEC
 ; exact about it.
 ; ---------------------------------------------------------------------------
 SMUL8
-    xor a
-    ld (smneg),a
-    bit 7,b
-    jr z,SM1
     ld a,b
+    xor c
+    push af                 ; the sign of the answer
+    ld a,b
+    or a
+    jp p,SM1
     neg
     ld b,a
-    ld a,1
-    ld (smneg),a
 SM1
-    bit 7,c
-    jr z,SM2
     ld a,c
+    or a
+    jp p,SM2
     neg
     ld c,a
-    ld a,(smneg)
-    xor 1
-    ld (smneg),a
 SM2
-    call MUL8
-    ld a,(smneg)
-    or a
-    ret z
+    QMUL8
+    pop af
+    ret p
 NEG16
     xor a
     sub l
@@ -144,47 +139,99 @@ NEG16
 ; only the sign matters and a byte multiply is a table lookup.
 ; ---------------------------------------------------------------------------
 BEARING
-    ld b,1
-    call VEC                ; the forward vector of that heading
+    add a,a
+    add a,a
+    ld (brfwd),a            ; where that heading's forward vector is
     ld hl,(adx)
     ld de,(adz)
-BRSH                        ; squeeze both down until each fits a signed byte
-    ld a,l
+    ; Squeeze both down until each fits a signed byte, both by as much.  How
+    ; much is read off the two top bytes with their signs folded out, rather
+    ; than found by halving and looking.
+    ld a,h
     rla
     sbc a,a
-    cp h
-    jr nz,BRSHD
+    xor h
+    ld c,a
+    ld a,d
+    rla
+    sbc a,a
+    xor d
+    or c
+    jr nz,BRBIG
+    ld a,l                  ; nine bits at the most: one halving, or none
+    xor h
+    ld c,a
     ld a,e
+    xor d
+    or c
     rla
-    sbc a,a
-    cp d
-    jr z,BRSHO
-BRSHD
+    jr nc,BRFIT
     sra h
     rr l
     sra d
     rr e
-    jr BRSH
-BRSHO
-    ld a,l
-    ld (abx),a
-    ld a,e
-    ld (abz),a
-    ld hl,(vdx)
+    jr BRFIT
+BRBIG
+    cp 8
+    jr nc,BRFAR
+    sra h                   ; under eight cells: two halvings, three or four
+    rr l
+    sra d
+    rr e
     sra h
-    rr l                    ; RSC page one reaches 128, which a byte cannot
-    ld a,l
-    ld (afx),a
-    ld b,a
+    rr l
+    sra d
+    rr e
+    cp 2
+    jr c,BRFIT
+    sra h
+    rr l
+    sra d
+    rr e
+    cp 4
+    jr c,BRFIT
+    sra h
+    rr l
+    sra d
+    rr e
+    jr BRFIT
+BRFAR                       ; further: quicker to double it up to the top
+    cp #40                  ; byte and take that
+    jr nc,BRTOP
+    add a,a
+    add hl,hl
+    ex de,hl
+    add hl,hl
+    ex de,hl
+    jr BRFAR
+BRTOP
+    ld l,h
+    ld e,d
+BRFIT
+    ld h,e
+    ld (abx),hl             ; abx and abz
+brfwd equ $+1
+    ld hl,RSC               ; page one: the unit steps, cos then sin
+    ld c,(hl)
+    inc l
+    ld b,(hl)
+    inc l
+    sra b
+    rr c                    ; page one reaches 128, which a byte cannot
+    ld a,(hl)
+    inc l
+    ld h,(hl)
+    ld l,a
+    sra h
+    rr l
+    ld h,c
+    ld (afx),hl             ; afx and afz
+    ld b,l
     ld a,(abz)
     ld c,a
     call SMUL8
     push hl
-    ld hl,(vdz)
-    sra h
-    rr l
-    ld a,l
-    ld (afz),a
+    ld a,(afz)
     ld b,a
     ld a,(abx)
     ld c,a
@@ -440,10 +487,16 @@ PL2
     call NEG16
     ld (vdz),hl
 PL3
-    ; each axis on its own, so a wall met at an angle is slid along
+    ; Each axis on its own, so a wall met at an angle is slid along.  A
+    ; step is less than half a cell, so the map is only asked when the low
+    ; byte's top bit says a half-cell has been left: one tick in four.
     ld hl,(camx)
     ld de,(vdx)
     add hl,de
+    ld a,(camx)
+    xor l
+    rla
+    jr nc,PL31
     ld de,(camz)
     call FREEAT
     jr z,PL31
@@ -453,8 +506,12 @@ PL31
     ld hl,(camz)
     ld de,(vdz)
     add hl,de
+    ld a,(camz)
+    xor l
+    rla
     ex de,hl
-    ld hl,(pnx)
+    ld hl,(pnx)             ; HL, DE = where that would put you
+    jr nc,PL32
     call FREEAT
     jr z,PL32
     ld de,(camz)
@@ -603,7 +660,6 @@ abx     defb 0
 abz     defb 0
 afx     defb 0
 afz     defb 0
-smneg   defb 0
 seed    defw #A55A
 inp     defb 0
 tcnt    defb 0              ; ticks played, which is what paces everything
@@ -770,7 +826,8 @@ GQUIT
 ; move on the even ones and the shells on the odd ones, twice as far, which
 ; halves what a tick costs and cannot be seen at twenty-five frames a second.
 ; One machine does its thinking on each of three ticks in four, and the
-; fourth is for the sector itself: the supply post, the clock, the sound.
+; fourth is for the sector itself: the supply post, the clock, the sound,
+; and which machines have come near each other.
 ; ---------------------------------------------------------------------------
 TICK
     ld hl,tcnt
@@ -788,6 +845,7 @@ TK2
     and 3
     cp 3
     jp nz,ENTHINK           ; A = which machine
+    call ENNEAR
     call WORLD
     call SOUND
     ld a,(plives)

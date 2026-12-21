@@ -4,7 +4,12 @@ import os
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# --- four by five, one byte a row, bit 3 leftmost ------------------------
+# --- four by five, one byte a row ----------------------------------------
+# Two of them are five wide.  In four columns an M and a W are the same block
+# with its two full rows one line higher or lower, and at a glance the same
+# letter; they need the middle column that four have not got.  So a row is
+# five bits, bit 4 leftmost, and whoever writes one of the two moves along
+# six instead of five (PUTCHA, in text.asm).
 B = {
     "0": "0110 1001 1001 1001 0110", "1": "0010 0110 0010 0010 0111",
     "2": "1110 0001 0110 1000 1111", "3": "1110 0001 0110 0001 1110",
@@ -17,12 +22,12 @@ B = {
     "G": "0111 1000 1011 1001 0111", "H": "1001 1001 1111 1001 1001",
     "I": "1110 0100 0100 0100 1110", "J": "0001 0001 0001 1001 0110",
     "K": "1001 1010 1100 1010 1001", "L": "1000 1000 1000 1000 1111",
-    "M": "1001 1111 1111 1001 1001", "N": "1001 1101 1111 1011 1001",
+    "M": "10001 11011 10101 10001 10001", "N": "1001 1101 1111 1011 1001",
     "O": "0110 1001 1001 1001 0110", "P": "1110 1001 1110 1000 1000",
     "Q": "0110 1001 1001 1011 0111", "R": "1110 1001 1110 1010 1001",
     "S": "0111 1000 0110 0001 1110", "T": "1111 0100 0100 0100 0100",
     "U": "1001 1001 1001 1001 0110", "V": "1010 1010 1010 1010 0100",
-    "W": "1001 1001 1111 1111 1001", "X": "1001 1001 0110 1001 1001",
+    "W": "10001 10001 10101 11011 10001", "X": "1001 1001 0110 1001 1001",
     "Y": "1001 1001 0110 0100 0100", "Z": "1111 0001 0110 1000 1111",
     " ": "0000 0000 0000 0000 0000", ".": "0000 0000 0000 0000 0100",
     "-": "0000 0000 1111 0000 0000", ":": "0000 0100 0000 0100 0000",
@@ -47,10 +52,11 @@ V = {
 VORDER = " EHILNORSTZ"
 
 out = ["; font.inc -- WRITTEN BY tools/genfont.py, DO NOT EDIT", ""]
-out.append("; four by five, for the panel; the index is CHSET, below")
+out.append("; four by five, for the panel -- M and W five by five; the index is")
+out.append("; CHSET, below.  Bit 4 is the leftmost column.")
 out.append("F35")
 for ch in ORDER:
-    rows = B[ch].split()
+    rows = [r.ljust(5, "0") for r in B[ch].split()]
     out.append("    defb " + ",".join("%%%s" % r for r in rows)
                + "        ; " + (ch if ch != " " else "space"))
 out.append("")

@@ -424,6 +424,7 @@ KD4
     call KDSHOW
     call KDUP
     call KROWSET
+    call HISSAVE            ; and the disc is told, if there is one
     ld b,25                 ; long enough to read what was chosen
 KD5
     push bc
@@ -585,12 +586,7 @@ PKY3
     push bc
     ld a,(hl)
     inc hl
-    push hl
-    call PUTCH
-    ld a,(txx)
-    add a,5
-    ld (txx),a
-    pop hl
+    call PUTCHA
     pop bc
     djnz PKY3
     ret
@@ -1144,7 +1140,8 @@ ES1
 ; three letters for whoever made each.  It is shown when a campaign ends; a
 ; score that belongs on it is put in its place and its letters are asked
 ; for -- up and down to change one, fire to keep it, so the stick will do --
-; and then the whole roll is written back to the disc it came off.
+; and then the whole roll is written back to the disc it came off.  The
+; six keys go with it, and are written when they are chosen as well.
 ; ---------------------------------------------------------------------------
 HSN     equ 5
 HSSZ    equ 5               ; three letters, then the score as it is kept
@@ -1158,7 +1155,9 @@ HISC
     defb "IVE",#00,#20
     defb "8BT",#00,#15
     defb "CPC",#00,#10
-HSSIG   defb "SHR1"         ; what marks the sector the roll is kept in
+HSSIG   defb "SHR2"         ; what marks the sector the roll is kept in
+HSKEYS  equ 12              ; the six keys go in the same sector: KMAP as it is
+HSKEPT  equ 4+HSN*HSSZ+HSKEYS  ; the mark, the roll, the keys; then their sum
 
 HISCORE
     call BOTHCLR
@@ -1351,8 +1350,8 @@ HSS1
     ld a,(hscur)
     ld e,a
     add a,a
-    add a,a
     add a,e
+    add a,a                 ; six to a letter
     add a,62
     ld (txx),a
     ld a,(txy)
@@ -1407,10 +1406,10 @@ HSS3
     call PUTAT
     jp SHOWPAGE
 
-HSCH                        ; a letter, and along one
-    call PUTCH
-    ld a,(txx)
-    add a,5
+HSCH                        ; a letter, and along one: six, so that the
+    call PUTCH              ; mark under a letter is under it whatever the
+    ld a,(txx)              ; letters before it are
+    add a,6
     ld (txx),a
     ret
 
@@ -1419,9 +1418,10 @@ hsent   defb 0              ; nonzero while letters are being chosen
 hscur   defb 0,0            ; which of the three
 hsat    defw HISC           ; and whose
 
-; --- the roll and the disc --------------------------------------------------
-; The sector is the mark, the roll, and a sum over the two.  Anything else
-; there is somebody else's, and is left exactly as it was found.
+; --- the roll, the keys and the disc -----------------------------------------
+; The sector is the mark, the roll, the six keys that were last chosen, and
+; a sum over all three.  Anything else there is somebody else's, and is left
+; exactly as it was found.
 HISLOAD
     ld de,(HISCLOC)
     ld a,e
@@ -1439,6 +1439,26 @@ HISLOAD
     ld de,HISC
     ld bc,HSN*HSSZ
     ldir
+    push hl                 ; the keys: but only if every one of them is a
+    ld b,6                  ; key, for a tank that cannot be driven is worse
+HSL1                        ; than one driven with the keys it came with
+    ld a,(hl)
+    cp 10
+    jr nc,HSL8              ; there is no such row
+    inc hl
+    ld a,(hl)
+    or a
+    jr z,HSL8               ; and no key on it
+    inc hl
+    djnz HSL1
+    pop hl
+    ld de,KMAP
+    ld bc,HSKEYS
+    ldir
+    call KROWSET
+    jr HSL9
+HSL8
+    pop hl
 HSL9
     jp FDOFF
 
@@ -1464,8 +1484,11 @@ HISSAVE
     ld de,SECBUF+4
     ld bc,HSN*HSSZ
     ldir
+    ld hl,KMAP
+    ld bc,HSKEYS
+    ldir
     call HSSUM
-    ld (SECBUF+4+HSN*HSSZ),a
+    ld (SECBUF+HSKEPT),a
     pop de
     call FDWRITE
     jr HSL9
@@ -1482,13 +1505,13 @@ HSM1
     inc de
     djnz HSM1
     call HSSUM
-    ld hl,SECBUF+4+HSN*HSSZ
+    ld hl,SECBUF+HSKEPT
     cp (hl)
     ret
 
-HSSUM                       ; A = the sum of the mark and the roll in SECBUF
+HSSUM                       ; A = the sum of all that is kept, in SECBUF
     ld hl,SECBUF
-    ld b,4+HSN*HSSZ
+    ld b,HSKEPT
     xor a
 HSU1
     add a,(hl)

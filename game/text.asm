@@ -1,7 +1,11 @@
 ; ---------------------------------------------------------------------------
-; text.asm -- two faces.  A three by five bitmap for the panel, where speed
+; text.asm -- two faces.  A four by five bitmap for the panel, where speed
 ; matters, and a stroke face drawn with the line routine for the title,
 ; because a game made of lines should be named in lines.
+;
+; M and W are five wide: in four columns they are the same letter.  PUTCH
+; draws whatever the face holds; PUTCHA draws it and moves along, six for
+; those two and five for the rest.
 ; ---------------------------------------------------------------------------
 
     include "font.inc"
@@ -43,7 +47,7 @@ PC1
     ld c,(hl)
     inc hl
     push hl
-    ld b,4
+    ld b,5
 PC2
     rr c
     jr nc,PC3
@@ -67,17 +71,31 @@ PC3
     djnz PC1
     ret
 
+PUTCHA                      ; A = a character: draw it, and along to where
+    push hl                 ; the next one goes.  HL is kept.
+    push af
+    call PUTCH
+    pop af
+    ld c,5
+    cp "M"
+    jr z,PCA1
+    cp "W"
+    jr nz,PCA2
+PCA1
+    inc c                   ; the two that are five wide
+PCA2
+    ld a,(txx)
+    add a,c
+    ld (txx),a
+    pop hl
+    ret
+
 PUTSTR                      ; HL -> a string ended by zero, at (txx),(txy)
     ld a,(hl)
     or a
     ret z
     inc hl
-    push hl
-    call PUTCH
-    ld a,(txx)
-    add a,5
-    ld (txx),a
-    pop hl
+    call PUTCHA
     jr PUTSTR
 
 PUTAT                       ; B = x, C = y, A = pen mask, HL -> the string

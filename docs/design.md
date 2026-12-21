@@ -37,8 +37,10 @@ not for ever: see below.
 
 And the machines are as solid as the cover is.  You cannot drive through
 one, nor it through you: each keeps the other a cell away from its hull.
-The one exception is the Drone, which is not in the way of anything.  It is
-a shell, and meeting you is what it is for.
+Nor can one drive through another: no two of them come nearer than two
+cells, so three that arrive together stand in a row and are three targets,
+not one.  The one exception is the Drone, which is not in the way of
+anything.  It is a shell, and meeting you is what it is for.
 
 ## The machines
 
@@ -69,6 +71,12 @@ for as long as it is still there at its shoulder, and only then turns back
 for you.  It remembers for a couple of seconds which way round it was going,
 so the next corner of the same wall is taken the same way; and two machines
 that meet the same wall go round it opposite ways, so you are flanked.
+
+Another machine in the way is gone round like a wall.  One that comes up
+behind another turns aside, passes it and stands beside it; two that meet
+nose to nose along a wall each step out and go by.  A Scout does not bother:
+it is never still long enough to be stuck behind anything, and slides past.
+And a machine never comes in on top of one that is already out.
 
 **And they know when they have no shot.**  A shell knows which machine fired
 it.  When a Tank or a Heavy stands off at its range and its shell bursts on
@@ -178,6 +186,9 @@ On the disc the roll is kept: it is read when the game starts and written
 back when a score gets onto it.  On a tape it lasts until the machine is
 switched off.
 
+M and W are the two letters five dots wide, on the roll and everywhere else.
+In four they are the same letter upside down.
+
 ## What you are told
 
 The **sights** are white, turn red when something has got through, and
@@ -210,7 +221,8 @@ LAUNCH, which takes you to the next sector.
 Those six keys are only where they start.  **K** on the title asks for each
 in turn -- forward, back, left, right, fire, pause -- and whatever key goes
 down next is it; the title then shows the keys as they stand.  ESC cannot be
-given away, and the stick works whatever was chosen.
+given away, and the stick works whatever was chosen.  On the disc the six
+are kept beside the roll, and are the keys the next time it is run.
 
 ## What the machine can afford
 
@@ -221,26 +233,26 @@ them close.
 
 | microseconds | open ground | the field | against cover | three machines |
 | --- | --- | --- | --- | --- |
-| the keys and the stick | 515 | 524 | 528 | 524 |
-| the game, with the machines parked | 500 | 1047 | 1158 | 1576 |
-| the mountains and the fence | 1413 | 1425 | 2255 | 1391 |
-| the world, into a list of lines | 4531 | 19176 | 23139 | 34348 |
-| clearing what was drawn | 1922 | 7510 | 7629 | 10059 |
-| drawing the list | 1608 | 10917 | 9000 | 12573 |
-| sights, panel, scanner | 1675 | 1696 | 1692 | 2962 |
-| **work in a frame** | **12225** | **42356** | **45462** | **63494** |
-| **frames a second** | **50** | **23.6** | **22.0** | **15.7** |
+| the keys and the stick | 515 | 524 | 519 | 515 |
+| the game, with the machines parked | 427 | 903 | 973 | 1371 |
+| the mountains and the fence | 1413 | 1436 | 2260 | 1401 |
+| the world, into a list of lines | 4537 | 19160 | 23139 | 34328 |
+| clearing what was drawn | 1926 | 7513 | 7629 | 10061 |
+| drawing the list | 1603 | 10919 | 9000 | 12582 |
+| sights, panel, scanner | 1680 | 1696 | 1697 | 2972 |
+| **work in a frame** | **12162** | **42212** | **45278** | **63291** |
+| **frames a second** | **50** | **23.7** | **22.1** | **15.8** |
 
 The machines in those scenes are parked, so that the scenes are the same
-every time.  Driving, they cost more.  A machine thinks eight hundred to
-fifteen hundred microseconds at a time -- which way to turn is still the
-sign of a byte multiply, but it has to be asked four times to be sure of a
-dead band, and the ground ahead has to be felt -- and each one's step is
-checked against the cover, the fence and you.  With three of them hunting, a
-fiftieth of a second of the game is about **three milliseconds**, and a
-frame that took three fiftieths to draw plays three of them: a real fight
-with three Tanks alive round you, timed directly, is **70 to 80 milliseconds
-a frame, twelve to fourteen a second**, and not the table's 15.7.
+every time.  Driving, they cost more.  A machine thinks seven hundred and
+fifty to twelve hundred and fifty microseconds at a time -- which way to
+turn is still the sign of a byte multiply, but it takes two of them and a
+dead band, and the way ahead has to be felt -- and
+each one's step is checked against the cover, the fence, you and the other
+two, when any of those is near enough to be worth asking about.  With three
+of them hunting, a fiftieth of a second of the game is **1.6 to 2.3
+milliseconds**, three at the worst, and a frame that took three fiftieths to
+draw plays three of them on top of its picture.
 
 Two things follow from all this, and they set the shape of the design.
 
@@ -253,7 +265,7 @@ looks, and never how *fast* it is.
 
 **The number of machines on screen at once is the only thing the hardware
 really cares about.**  Three of them close in costs five times what an empty
-plain costs to draw, and the three milliseconds a tick are theirs as well.
+plain costs to draw, and the two milliseconds a tick are theirs as well.
 So the campaign varies **what** they are and **what they want** rather than
 piling on more of them: there are never more than three, and a sector that
 sends Scouts round you while Drones come straight in is a harder sector than
@@ -276,13 +288,21 @@ else to hand: one that sits still, one that drives in circles and never
 fires, and one that turns to the nearest machine and fires when it is lined
 up, either at once or half a second behind what it sees.
 
-What those said, with the figures as they now stand: sitting still in the
-first sector is fatal in nine seconds; driving in circles is safe there for
-two minutes and more; the quick one clears sectors one, two and five every
-time it tries; the one half a second slow clears the first two times in
-three and the second not once in three.  The shape is the one that was
-wanted -- stand still and die, keep moving and live, shoot straight and win
--- but the slow one says the second sector may already be too much for
-somebody new, and a script is not a person.  The table of machines in
-`game/enemy.asm` is where to change it: how long each kind waits between
-shells, how close it stands, how fast it goes.
+What those said, with the figures as they now stand, over eight games each:
+sitting still in the first sector is fatal in nine seconds; the quick one
+clears the first sector every time, the second six times in eight and the
+fifth seven; the one half a second slow clears the first four times in eight
+and the second not once.  The shape is the one that was wanted -- stand
+still and die, keep moving and live, shoot straight and win -- but the slow
+one says the second sector may already be too much for somebody new, and a
+script is not a person.
+
+Making the machines solid to each other moved it a little the hard way:
+three Tanks that used to arrive in a heap, where one line of fire did for
+all of them, now stand in a row, and the quick player used to clear the
+second sector eight times in eight.  Nothing was changed to make up for it.
+What the scripts die of is a machine's first shell -- making Tanks and
+Heavies wait longer between shells changed not one game -- so the figure
+that matters most is how long a machine that has just come in holds its
+fire, `FIRSTSHOT`; then the table of machines in `game/enemy.asm`: how close
+each kind stands, how fast it goes.

@@ -39,12 +39,14 @@ E_ALIVE equ 0               ; 0 waiting to come in, 1 driving, 2 coming apart
 E_TYPE  equ 1
 E_HULL  equ 2
 E_COOL  equ 3               ; thinks until it may fire, or come in
-E_BLAST equ 4
+E_NEAR  equ 4               ; which other machines are near it: see ENNEAR
 E_MODE  equ 5               ; a Scout: 0 circling, 1 turning in to fire;
                             ; the rest: thinks left of looking for a shot
 E_TIM   equ 6
+E_BLAST equ E_TIM           ; coming apart, it has no more use for that
 E_AVOID equ 7               ; going round something: see ENTHINK
-E_WORTH equ 8
+E_VYAW  equ 8               ; the heading its step was worked out for, and
+                            ; one; nought when it is standing
 E_FX    equ 9               ; the fractions of its position
 E_FZ    equ 10
 E_VX    equ 11              ; its step, 8.8
@@ -53,9 +55,6 @@ E_SPEED equ 15
 ESZ     equ 16
 
 ESTATE  defs NENEMY*ESZ
-EOBJ    defw ENEMYDAT, ESTATE               ; each machine's object and state
-        defw ENEMYDAT+OBJSZ, ESTATE+ESZ
-        defw ENEMYDAT+2*OBJSZ, ESTATE+2*ESZ
 
 ENINIT                      ; every slot empty; they come in one at a time
     ld iy,ESTATE
@@ -65,6 +64,7 @@ ENINIT                      ; every slot empty; they come in one at a time
 ENI1                        ; the rest two seconds apart
     ld (iy+E_ALIVE),0
     ld (iy+E_COOL),c
+    ld (iy+E_NEAR),0
     ld (ix+0),#FF
     ld (ix+1),K_ENEMY
     ld a,c
@@ -81,29 +81,15 @@ ENI1                        ; the rest two seconds apart
     ld (TURRETDAT),a
     ret
 
-ENSLOT                      ; A = which machine -> IX its object, IY its state
-    ld (eidx),a
-    add a,a
-    add a,a
-    ld e,a
-    ld d,0
-    ld hl,EOBJ
-    add hl,de
-    ld e,(hl)
-    inc hl
-    ld d,(hl)
-    inc hl
-    push de
-    pop ix
-    ld e,(hl)
-    inc hl
-    ld d,(hl)
-    push de
-    pop iy
-    ret
-
 ; ---------------------------------------------------------------------------
 ; ENMOVE -- every machine that is driving takes its step.
+;
+; Nearly always there is nothing to it.  One that is standing has no step to
+; take.  One that has not left the half-cell it is on has nothing to ask the
+; map, you are usually nowhere near, and neither is another machine: then
+; the step is simply taken.  Otherwise the whole step is asked about, and
+; only if something is in its way is it taken an axis at a time, so that
+; whatever it is gets slid along.
 ; ---------------------------------------------------------------------------
 ENMOVE
     ld ix,ENEMYDAT
@@ -118,62 +104,135 @@ ENM1
     call z,ENWRECK
     jp ENM9
 ENM2
-    ; x, with its fraction; each axis on its own, so a wall is slid along
-    ld a,(iy+E_VX+1)
-    ld e,a
-    rla
-    sbc a,a
-    ld d,a                  ; the whole part of the step, sign and all
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld a,(iy+E_FX)
-    add a,(iy+E_VX)
-    ld c,a                  ; the new fraction ...
-    adc hl,de               ; ... and its carry rides into the whole part
-    push bc
-    ld e,(ix+4)
-    ld d,(ix+5)
-    call FREEAT
-    pop bc
-    jr nz,ENM3
-    push bc
-    call EMEETS             ; and you are in the way as much as a wall is
-    pop bc
-    jr nz,ENM4
-    ld (ix+2),l
-    ld (ix+3),h
-    ld (iy+E_FX),c
-    jr ENM4
-ENM3
-    set AV_BUMPB,(iy+E_AVOID)   ; it has driven into something
-ENM4
+    ld a,(iy+E_VYAW)
+    or a
+    jp z,ENM9               ; standing
     ld a,(iy+E_VZ+1)
     ld e,a
     rla
     sbc a,a
-    ld d,a
+    ld d,a                  ; the whole part of the step, sign and all
     ld l,(ix+4)
     ld h,(ix+5)
     ld a,(iy+E_FZ)
     add a,(iy+E_VZ)
-    ld c,a
-    adc hl,de
-    push bc
-    ex de,hl
+    ld b,a                  ; the new fraction ...
+    adc hl,de               ; ... and its carry rides into the whole part
+    push hl
+    ld a,(iy+E_VX+1)
+    ld e,a
+    rla
+    sbc a,a
+    ld d,a
     ld l,(ix+2)
     ld h,(ix+3)
-    call FREEAT
-    pop bc
-    jr nz,ENM5
-    push bc
-    call EMEETS
-    pop bc
-    jr nz,ENM6
+    ld a,(iy+E_FX)
+    add a,(iy+E_VX)
+    ld c,a
+    adc hl,de
+    pop de                  ; HL, DE = where it would be; C, B the fractions
+    ; Is there anything to ask?  Not you, nor another machine, unless
+    ; ENNEAR has noted one close.  Not the map, while it is on the half-cell
+    ; it was on -- and a step being less than half a cell, that is one bit
+    ; of each low byte.
+    ld a,(iy+E_NEAR)
+    and #0F
+    jr nz,ENMS
+    ld a,l
+    xor (ix+2)
+    rla
+    jr c,ENMS
+    ld a,e
+    xor (ix+4)
+    rla
+    jr c,ENMS
+    ld (ix+2),l
+    ld (ix+3),h
     ld (ix+4),e
     ld (ix+5),d
-    ld (iy+E_FZ),c
+    ld (iy+E_FX),c
+    ld (iy+E_FZ),b
+    jp ENM6
+ENMS                        ; there may be: ask, of the whole step first
+    ld (enx),hl
+    ld (enz),de
+    ld a,c
+    ld (enfx),a
+    ld a,b
+    ld (enfz),a
+    ld a,l
+    xor (ix+2)
+    rla
+    sbc a,a
+    ld c,a                  ; has it left its half-cell one way ...
+    ld a,e
+    xor (ix+4)
+    rla
+    sbc a,a
+    ld b,a                  ; ... or the other?
+    and c
+    jr nz,ENMA              ; both: the corner it is cutting is asked as well
+    ld a,b
+    or c
+    jr z,ENMS1              ; neither: the map has no say
+    call FREEAT
+    jr nz,ENMA
+ENMS1
+    call EMEETS             ; you are in the way as much as a wall is
+    jr nz,ENMA
+    call ESEP               ; and so is another machine
+    jr nz,ENMA
+    ld hl,(enx)
+    ld (ix+2),l
+    ld (ix+3),h
+    ld hl,(enz)
+    ld (ix+4),l
+    ld (ix+5),h
+    ld a,(enfx)
+    ld (iy+E_FX),a
+    ld a,(enfz)
+    ld (iy+E_FZ),a
     jr ENM6
-ENM5
+ENMA                        ; --- x on its own ---
+    ld hl,(enz)
+    ld (enzw),hl            ; the z it wanted is kept for its turn
+    ld e,(ix+4)
+    ld d,(ix+5)
+    ld (enz),de
+    ld hl,(enx)
+    call FREEAT
+    jr nz,ENMA1
+    call EMEETS
+    jr nz,ENMA2
+    call ESEP
+    jr nz,ENMA2
+    ld hl,(enx)
+    ld (ix+2),l
+    ld (ix+3),h
+    ld a,(enfx)
+    ld (iy+E_FX),a
+    jr ENMA2
+ENMA1
+    set AV_BUMPB,(iy+E_AVOID)   ; it has driven into something
+ENMA2                       ; --- and z ---
+    ld l,(ix+2)
+    ld h,(ix+3)
+    ld (enx),hl
+    ld de,(enzw)
+    ld (enz),de
+    call FREEAT
+    jr nz,ENMA3
+    call EMEETS
+    jr nz,ENM6
+    call ESEP
+    jr nz,ENM6
+    ld hl,(enz)
+    ld (ix+4),l
+    ld (ix+5),h
+    ld a,(enfz)
+    ld (iy+E_FZ),a
+    jr ENM6
+ENMA3
     set AV_BUMPB,(iy+E_AVOID)
 ENM6
     ld a,(iy+E_TYPE)
@@ -195,6 +254,12 @@ ENM9
     jp nz,ENM1
     ret
 
+enx     defw 0              ; where a step, or a look ahead, would put it
+enz     defw 0
+enzw    defw 0
+enfx    defb 0
+enfz    defb 0
+
 ; ---------------------------------------------------------------------------
 ; You and the machines are solid to each other.  A machine takes up a square
 ; a cell wider all round than the thing itself -- which is also what keeps it
@@ -203,75 +268,87 @@ ENM9
 ; may always move, or they could never part.  A Drone is not in the way of
 ; anything: it is a shell, and meeting you is what it is for.
 ;
+; Neither side asks unless ENNEAR, below, has noted that you are near.
+;
 ;   MEETS    you, at (HL, DE): NZ if that is inside a machine
 ;   EMEETS   the machine IX/IY, at (HL, DE): NZ if that is on top of you;
 ;            HL and DE come back as they went in
 ; ---------------------------------------------------------------------------
+    macro MEETONE n
+    ld a,(ESTATE+{n}*ESZ+E_NEAR)
+    and 8
+    jr z,@no                ; ENNEAR did not find you anywhere near it
+    ld a,(mtx+1)
+    ld hl,ENEMYDAT+{n}*OBJSZ+3
+    sub (hl)
+    add a,2                 ; nor is it within two cells, which is as far
+    cp 5                    ; out as any of them keeps things
+    jr nc,@no
+    ld a,(mtz+1)
+    ld hl,ENEMYDAT+{n}*OBJSZ+5
+    sub (hl)
+    add a,2
+    cp 5
+    jr nc,@no
+    ld ix,ENEMYDAT+{n}*OBJSZ
+    call MEET1
+    ret nz
+@no
+    mend
+
 MEETS
     ld (mtx),hl
     ld (mtz),de
-    ld ix,ENEMYDAT
-    ld iy,ESTATE
-    ld b,NENEMY
-MT1
-    push bc
-    ld a,(iy+E_ALIVE)
-    dec a
-    jr nz,MT8
-    ld a,(iy+E_TYPE)
-    cp ETDRONE
-    jr z,MT8
-    ld a,(mtx+1)            ; nowhere near it?  Then that is all
-    sub (ix+3)
-    add a,3
-    cp 6
-    jr nc,MT8
-    ld a,(mtz+1)
-    sub (ix+5)
-    add a,3
-    cp 6
-    jr nc,MT8
+    MEETONE 0
+    MEETONE 1
+    MEETONE 2
+    xor a
+    ret
+
+; (mtx, mtz) and the machine IX: NZ if that is inside it, and you are not
+; inside it already.  A difference doubled has its half-cells in its top
+; byte, and -B <= d < B is then one unsigned compare.
+    macro WITHIN where,field
+    ld hl,({where})
+    ld e,(ix+{field})
+    ld d,(ix+{field}+1)
+    or a
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
+    mend
+
+MEET1
     call MTRAD
-    ld l,(ix+2)
-    ld h,(ix+3)
-    ld (mbx),hl
-    ld l,(ix+4)
-    ld h,(ix+5)
-    ld (mbz),hl
-    ld hl,(mtx)
-    ld de,(mtz)
-    call INBOX
-    jr nc,MT8
-    ld hl,(camx)
-    ld de,(camz)
-    call INBOX
-    jr c,MT8                ; on top of it already
-    pop bc
+    WITHIN mtx,2
+    jr nc,MEET0
+    WITHIN mtz,4
+    jr nc,MEET0
+    WITHIN camx,2
+    jr nc,MEET9
+    WITHIN camz,4
+    jr c,MEET0              ; on top of it already
+MEET9
     or 1
     ret
-MT8
-    ld de,OBJSZ
-    add ix,de
-    ld de,ESZ
-    add iy,de
-    pop bc
-    djnz MT1
+MEET0
     xor a
     ret
 
 EMEETS
-    ld a,(iy+E_TYPE)
-    cp ETDRONE
-    jr z,EMT0
+    bit 3,(iy+E_NEAR)
+    jr z,EMT0               ; you are nowhere near, or it is a Drone
     ld a,(camx+1)
     sub h
-    add a,3
-    cp 6
+    add a,2
+    cp 5
     jr nc,EMT0
     ld a,(camz+1)
     sub d
-    add a,3
-    cp 6
+    add a,2
+    cp 5
     jr nc,EMT0
     push hl
     push de
@@ -304,48 +381,230 @@ EMT0
     ret
 
 MTRAD                       ; how far out this machine keeps things: its
-    ld a,(ix+7)             ; longer half, and a cell
-    cp (ix+8)
+    ld a,(ix+7)             ; longer half and a cell, in half-cells -- B,
+    cp (ix+8)               ; and twice that in C
     jr nc,MTR1
     ld a,(ix+8)
 MTR1
     add a,2
-    ld l,0
-    srl a
-    rr l
-    ld h,a                  ; in half-cells, so times 128
-    ld (mtr),hl
-    add hl,hl
-    ld (mtr2),hl
+    ld b,a
+    add a,a
+    ld c,a
     ret
 
-INBOX                       ; carry if (HL, DE) is within that of (mbx, mbz)
-    ld bc,(mbx)
+; Carry if (HL, DE) is within B half-cells of (mbx, mbz) both ways; C is
+; twice B.  A difference doubled has its half-cells in its top byte, and
+; -B <= d < B is then one unsigned compare.  B and C are left alone.
+INBOX
+    push de
+    ld de,(mbx)
     or a
-    sbc hl,bc
-    ld bc,(mtr)
-    add hl,bc
-    ld bc,(mtr2)
-    or a
-    sbc hl,bc               ; -R <= d < R is one unsigned compare
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
+    pop hl
     ret nc
-    ex de,hl
-    ld bc,(mbz)
+    ld de,(mbz)
     or a
-    sbc hl,bc
-    ld bc,(mtr)
-    add hl,bc
-    ld bc,(mtr2)
-    or a
-    sbc hl,bc
+    sbc hl,de
+    add hl,hl
+    ld a,h
+    add a,b
+    cp c
     ret
 
 mtx     defw 0
 mtz     defw 0
 mbx     defw 0
 mbz     defw 0
-mtr     defw 0
-mtr2    defw 0
+
+; ---------------------------------------------------------------------------
+; And the machines are solid to each other.  No two of them may come nearer
+; than two cells, both ways at once: a Tank is two cells long.  As with you,
+; two that are already that near may always move, or they could never part;
+; and a Drone is in nobody's way and nobody is in its.
+;
+; Asking costs something, and three machines are usually nowhere near each
+; other, or you.  So once every four ticks ENNEAR goes through the three
+; pairs and notes in E_NEAR, a bit a machine, which are close to which --
+; within three cells, which is the two they keep and as far as two of them
+; can close in four ticks -- and, in the top half, which are near: within
+; five, which is as far again as a look ahead reaches.  Bit 3 is you:
+; within four cells, which is the two they keep you off and as far as you
+; and a machine can close in four ticks with the best engine there is.  A
+; machine with nothing noted asks nothing, and is asked nothing.
+;
+;   ESEP     the machine IX/IY, at (enx, enz): NZ if that is too near another
+;   ESEPF    the same for a look ahead, which asks about the near ones; and
+;            which a Scout does not ask at all
+; ---------------------------------------------------------------------------
+    macro NEARPAIR one,two
+    ld a,(ESTATE+{one}*ESZ+E_ALIVE)
+    dec a
+    jr nz,@no
+    ld a,(ESTATE+{two}*ESZ+E_ALIVE)
+    dec a
+    jr nz,@no
+    ld a,(ENEMYDAT+{one}*OBJSZ+3)
+    ld hl,ENEMYDAT+{two}*OBJSZ+3
+    sub (hl)
+    add a,5
+    cp 11
+    jr nc,@no
+    ld d,a
+    ld a,(ENEMYDAT+{one}*OBJSZ+5)
+    ld hl,ENEMYDAT+{two}*OBJSZ+5
+    sub (hl)
+    add a,5
+    cp 11
+    jr nc,@no
+    ld e,a
+    ld a,(ESTATE+{one}*ESZ+E_TYPE)
+    cp ETDRONE
+    jr z,@no
+    ld a,(ESTATE+{two}*ESZ+E_TYPE)
+    cp ETDRONE
+    jr z,@no
+    ld hl,ESTATE+{one}*ESZ+E_NEAR
+    set {two}+4,(hl)
+    ld hl,ESTATE+{two}*ESZ+E_NEAR
+    set {one}+4,(hl)
+    ld a,d
+    sub 2
+    cp 7
+    jr nc,@no
+    ld a,e
+    sub 2
+    cp 7
+    jr nc,@no
+    set {one},(hl)
+    ld hl,ESTATE+{one}*ESZ+E_NEAR
+    set {two},(hl)
+@no
+    mend
+
+    macro NEARYOU n
+    ld a,(ESTATE+{n}*ESZ+E_ALIVE)
+    dec a
+    jr nz,@no
+    ld a,(ENEMYDAT+{n}*OBJSZ+3)
+    ld hl,camx+1
+    sub (hl)
+    add a,4
+    cp 9
+    jr nc,@no
+    ld a,(ENEMYDAT+{n}*OBJSZ+5)
+    ld hl,camz+1
+    sub (hl)
+    add a,4
+    cp 9
+    jr nc,@no
+    ld a,(ESTATE+{n}*ESZ+E_TYPE)
+    cp ETDRONE
+    jr z,@no
+    ld hl,ESTATE+{n}*ESZ+E_NEAR
+    set 3,(hl)
+@no
+    mend
+
+ENNEAR
+    xor a
+    ld (ESTATE+E_NEAR),a
+    ld (ESTATE+ESZ+E_NEAR),a
+    ld (ESTATE+2*ESZ+E_NEAR),a
+    NEARPAIR 0,1
+    NEARPAIR 0,2
+    NEARPAIR 1,2
+    NEARYOU 0
+    NEARYOU 1
+    NEARYOU 2
+    ret
+
+    macro SEPFROM n
+    bit {n},c
+    jr z,@no
+    ld hl,(enx)
+    ld de,(ENEMYDAT+{n}*OBJSZ+2)
+    or a
+    sbc hl,de
+    ld a,h                  ; within two cells is -512 <= d < 512, and that
+    add a,2                 ; is the top byte alone
+    cp 4
+    jr nc,@no
+    ld hl,(enz)
+    ld de,(ENEMYDAT+{n}*OBJSZ+4)
+    or a
+    sbc hl,de
+    ld a,h
+    add a,2
+    cp 4
+    jr nc,@no
+    ld hl,ENEMYDAT+{n}*OBJSZ+2
+    call SEPWAS
+    ret nz
+@no
+    mend
+
+ESEPF
+    ld a,(iy+E_TYPE)        ; a Scout does not go round the others: it is
+    or a                    ; never still long enough to be stuck behind one,
+    ret z                   ; and it slides past as it would past a wall
+    ld a,(iy+E_NEAR)
+    rrca
+    rrca
+    rrca
+    rrca
+    jr ESEP1
+ESEP
+    ld a,(iy+E_NEAR)
+ESEP1
+    and 7
+    ret z
+    ld c,a
+    SEPFROM 0
+    SEPFROM 1
+    SEPFROM 2
+    xor a
+    ret
+
+SEPWAS                      ; it would be too near the machine at HL.  NZ --
+    ld a,(sepnew)           ; unless that is where it is already
+    or a
+    ret nz
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    inc hl
+    push hl
+    ld l,(ix+2)
+    ld h,(ix+3)
+    or a
+    sbc hl,de
+    ld a,h
+    add a,2
+    cp 4
+    pop hl
+    jr nc,SEPW1
+    ld e,(hl)
+    inc hl
+    ld d,(hl)
+    ld l,(ix+4)
+    ld h,(ix+5)
+    or a
+    sbc hl,de
+    ld a,h
+    add a,2
+    cp 4
+    jr nc,SEPW1
+    xor a
+    ret
+SEPW1
+    or 1
+    ret
+
+sepnew  defb 0              ; set for a machine coming in: it is nowhere yet
 
 ENWRECK                     ; a machine coming apart: its edges fly, then go
     dec (iy+E_BLAST)
@@ -376,7 +635,18 @@ FIRSTSHOT equ 55            ; thinks before a machine that has just come in
 ; ENTHINK -- one machine decides what to do next.  A = which.
 ; ---------------------------------------------------------------------------
 ENTHINK
-    call ENSLOT
+    ld (eidx),a
+    ld ix,ENEMYDAT
+    ld iy,ESTATE
+    or a
+    jr z,ENTH0
+    ld ix,ENEMYDAT+OBJSZ
+    ld iy,ESTATE+ESZ
+    dec a
+    jr z,ENTH0
+    ld ix,ENEMYDAT+2*OBJSZ
+    ld iy,ESTATE+2*ESZ
+ENTH0
     ld a,(iy+E_ALIVE)
     or a
     jp z,ENDEAD
@@ -633,18 +903,31 @@ ENDD1
 ; fall through
 
 ; --- and whatever it decided, this is the step that carries it out --------
+; A step depends on the heading and on nothing else, and a machine that is
+; coming straight on, or standing, has the same heading think after think:
+; so the heading the step was worked out for is kept beside it.
 ENGO
     ld a,(emove)
     or a
     jr nz,ENGO1
-    ld hl,0
-    ld (iy+E_VX),l
-    ld (iy+E_VX+1),h
-    ld (iy+E_VZ),l
-    ld (iy+E_VZ+1),h
+    ld a,(iy+E_VYAW)
+    or a
+    ret z                   ; standing, and it was
+ENSTOP
+    xor a
+    ld (iy+E_VYAW),a
+    ld (iy+E_VX),a
+    ld (iy+E_VX+1),a
+    ld (iy+E_VZ),a
+    ld (iy+E_VZ+1),a
     ret
 ENGO1
     ld a,(ix+6)
+    inc a
+    cp (iy+E_VYAW)
+    ret z                   ; the heading it had: the step it had
+    ld (iy+E_VYAW),a
+    dec a
     ld b,1
     call VEC
     ld hl,(vdx)
@@ -657,31 +940,35 @@ ENGO1
     ld (iy+E_VZ+1),h
     ret
 
-ENSPEED                     ; HL = a unit step -> HL = this machine's step
+; HL = a unit step -> HL = this machine's step: the two shifts of it, added.
+; The lesser shift is done once for both: (v << (n-m)) + v, then << m.
+ENSPEED
+    ld a,(iy+E_SPEED)
+    and 15
+    ld c,a                  ; the lesser
     ld a,(iy+E_SPEED)
     rrca
     rrca
     rrca
     rrca
     and 15
+    ld d,h
+    ld e,l
+    sub c
+    jr z,ENS15
     ld b,a
-    push hl
 ENS1
     add hl,hl
     djnz ENS1
-    ex de,hl
-    pop hl
-    ld a,(iy+E_SPEED)
-    and 15
-    jr z,ENS3
+ENS15
+    add hl,de
+    ld a,c
+    or a
+    ret z
     ld b,a
 ENS2
     add hl,hl
     djnz ENS2
-    add hl,de
-    ret
-ENS3
-    ex de,hl
     ret
 
 ENAIM                       ; turn one step towards (adx, adz)
@@ -708,10 +995,11 @@ AV_COUNT    equ #3F
 AV_MEM      equ 28
 AV_RUN      equ 30
 
-; ENFEEL -- is the ground open ahead of this machine, on the heading in A?
+; ENFEEL -- is the way open ahead of this machine, on the heading in A?
 ; Z if it is.  Two looks, half a cell out and a cell and a half: cover is a
 ; cell thick at the least, so nothing nearer than that slips between them.
-; The fence counts as something in the way.
+; The fence counts as something in the way, and so does another machine:
+; they go round each other as they go round a wall.
 ENFEEL
     ld b,1
     call VEC                ; half a cell that way
@@ -722,7 +1010,7 @@ ENFEEL
     push hl
     add hl,de
     add hl,de
-    ld (efx),hl
+    ld (enx),hl
     ld l,(ix+4)
     ld h,(ix+5)
     ld de,(vdz)
@@ -730,13 +1018,19 @@ ENFEEL
     push hl
     add hl,de
     add hl,de
+    ld (enz),hl
     ex de,hl
-    ld hl,(efx)
+    ld hl,(enx)
     call FREEAT             ; the far look
+    call z,ESEPF
     pop de
     pop hl
     ret nz
-    jp FREEAT               ; and the near one
+    ld (enx),hl
+    ld (enz),de
+    call FREEAT             ; and the near one
+    ret nz
+    jp ESEPF
 
 ; ENSIDE -- which way round?  Whichever side is open, an eighth of a turn
 ; off the nose; and if both are, or neither, by which machine this is, so
@@ -890,7 +1184,32 @@ ENSP4
     ex de,hl
     pop hl                  ; HL = x, DE = z
     call FREEAT
+    jr nz,ENSP45
+    ld (enx),hl             ; nor on top of a machine: and here it is asked
+    ld (enz),de             ; about every one that is out, and nowhere is
+    push hl                 ; where it is already
+    push de
+    ld hl,ESTATE+2*ESZ
+    ld de,-ESZ
+    ld bc,NENEMY*256
+ENSP44
+    ld a,(hl)
+    dec a
+    cp 1                    ; carry for one that is driving
+    rl c
+    add hl,de
+    djnz ENSP44
+    ld (iy+E_NEAR),c
+    ld a,1
+    ld (sepnew),a
+    call ESEP
+    ld a,0
+    ld (sepnew),a
+    ld (iy+E_NEAR),a
+    pop de
+    pop hl
     jr z,ENSP5
+ENSP45
     ld (iy+E_COOL),1        ; off the field or inside something: try again
     ret
 ENSP5
@@ -905,14 +1224,11 @@ ENSP5
     call ENPICK
     ld (iy+E_ALIVE),1
     ld (iy+E_COOL),FIRSTSHOT
-    xor a
+    call ENSTOP
     ld (iy+E_MODE),a
     ld (iy+E_TIM),a
     ld (iy+E_AVOID),a
-    ld (iy+E_VX),a
-    ld (iy+E_VX+1),a
-    ld (iy+E_VZ),a
-    ld (iy+E_VZ+1),a
+    ld (iy+E_NEAR),a
     ld (ix+1),K_ENEMY
     ld a,(iy+E_TYPE)
     cp ETDREAD
@@ -972,9 +1288,6 @@ ENPGO
     inc hl
     ld a,(hl)
     ld (iy+E_SPEED),a       ; how fast it moves
-    inc hl
-    ld a,(hl)
-    ld (iy+E_WORTH),a       ; and what it is worth
     ret
 
 ; ---------------------------------------------------------------------------
@@ -1014,7 +1327,10 @@ ENH1
     ld a,2
     ld (ehunt),a
 ENH2
-    ld d,(iy+E_WORTH)       ; what it was worth
+    call ENTYPE
+    ld de,7
+    add hl,de
+    ld d,(hl)               ; what it was worth
     ld e,0
     call ADDSCORE
 ; fall through
@@ -1025,11 +1341,7 @@ ENKILL                      ; it comes apart, whoever did it
     ld (ix+1),K_WRECK
     ld a,14
     ld (sboom),a
-    xor a
-    ld (iy+E_VX),a
-    ld (iy+E_VX+1),a
-    ld (iy+E_VZ),a
-    ld (iy+E_VZ+1),a
+    call ENSTOP
     ld a,(iy+E_TYPE)
     cp ETDREAD
     ret nz
@@ -1044,4 +1356,3 @@ emove   defb 0
 ealign  defb 0
 ehunt   defb 0
 ehuntslot defb 0
-efx     defw 0
